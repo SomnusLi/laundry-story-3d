@@ -48,9 +48,9 @@ export class WashableItem {
     this.gridRes = 16;
     this.validMask = new Uint8Array(this.gridRes * this.gridRes);
     this.validCount = 0;
-    this.cleanGrid = new Uint8Array(this.gridRes * this.gridRes);
-    this.dryGrid = new Uint8Array(this.gridRes * this.gridRes);
+    this.wetGrid = new Uint8Array(this.gridRes * this.gridRes); // 1 表示该区域潮湿，需吹干
     this.polishGrid = new Uint8Array(this.gridRes * this.gridRes);
+    this.hasEverWet = false;
 
     this.texture = new THREE.CanvasTexture(this.compositeCanvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -547,7 +547,8 @@ export class WashableItem {
         v: chosen.v,
         worldPos: chosen.pos ? chosen.pos.clone() : null,
         radiusNorm,
-        treated: 0,
+        treated: 0, // 药水分解进度 0~1
+        rinsed: 0,  // 水枪冲净进度 0~1（必须先分解才能高效冲净）
         subBlobs,
       });
       placedTypes.add(typeId);
@@ -705,13 +706,11 @@ export class WashableItem {
 
     if (potion.targetStain === stain.typeId) {
       stain.treated = Math.min(1, stain.treated + 0.14);
-      if (stain.treated >= 0.85) {
-        stain.treated = 1;
-      }
+      if (stain.treated >= 0.85) stain.treated = 1;
       this.drawFoamDab(cx, cy, brushRadiusPx * 0.85, potion.foamColor);
-      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.55, 0.25);
+      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.5, 0.22);
       this.updateComposite();
-      return { status: 'match', stain, progress: this.getStepProgress(1), integrity: this.integrity };
+      return { status: 'match', stain, integrity: this.integrity };
     }
 
     const now = performance.now();
@@ -721,7 +720,7 @@ export class WashableItem {
       this.drawChemicalBurn(cx, cy, brushRadiusPx * 0.72);
       this.updateComposite();
     }
-    return { status: 'wrong', stain, progress: this.getStepProgress(1), integrity: this.integrity };
+    return { status: 'wrong', stain, integrity: this.integrity };
   }
 
   drawFoamDab(cx, cy, r, color) {
@@ -753,15 +752,43 @@ export class WashableItem {
     ctx.fill();
   }
 
-  applyToolAtUV(u, v, step, brushRadiusPx = 46) {
+  /**
+   * 自由使用水枪/吹风/精修工具（真实物理因果，可随时反复回退补洗）
+   * @param {string} toolId 'water' | 'dryer' | 'iron'
+   * @returns {{ blockedByUntreated?: boolean, stain?: object }}
+   */
+  applyFreeToolAtUV(u, v, toolId, brushRadiusPx = 46) {
     const S = this.texSize;
     const [cx, cy] = this.uvToCanvasXY(u, v);
     const gridV = this.texture.flipY ? 1 - v : v;
 
-    if (step === 2) {
-      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 1.05, 1.0);
+    if (toolId === 'water') {
+      // 总是可以冲走泡沫并弄湿对应区域
       this.eraseCircle(this.foamCtx, cx, cy, brushRadiusPx * 1.15, 1.0);
 
+      const stain = this.getStainAtUV(u, v);
+      let blockedByUntreated = false;
+      if (stain && stain.rinsed < 1) {
+        if (stain.treated >= 0.55) {
+          // 已用对应药水分解：水枪高效冲净！
+          stain.rinsed = Math.min(1, stain.rinsed + 0.22);
+          if (stain.rinsed >= 0.85) {
+            stain.rinsed = 1;
+            const [sx, sy] = this.uvToCanvasXY(stain.u, stain.v);
+            this.eraseCircle(this.dirtCtx, sx, sy, stain.radiusNorm * S * 1.35, 1.0);
+          } else {
+            this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 1.05, 0.85);
+          }
+        } else {
+          // 未涂对应药水的顽固污渍：硬冲几乎冲不掉，提示玩家先拿药剂分解
+          blockedByUntreated = true;
+        }
+      } else {
+        // 冲刷普通灰尘区域
+        this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.95, 0.55);
+      }
+
+      // 真实弄湿布面（标记 wetGrid = 1，需吹风机吹干）
       const wctx = this.wetCtx;
       const grad = wctx.createRadialGradient(cx, cy, 4, cx, cy, brushRadiusPx);
       grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
@@ -771,14 +798,27 @@ export class WashableItem {
       wctx.arc(cx, cy, brushRadiusPx, 0, Math.PI * 2);
       wctx.fill();
 
-      this.material.roughness = 0.34;
-      this.markGrid(this.cleanGrid, u, gridV, brushRadiusPx / S);
-    } else if (step === 3) {
-      this.eraseCircle(this.wetCtx, cx, cy, brushRadiusPx * 1.2, 1.0);
-      this.markGrid(this.dryGrid, u, gridV, (brushRadiusPx * 1.1) / S);
-      const pct = this.getGridProgress(this.dryGrid);
-      this.material.roughness = 0.34 + (pct / 100) * 0.44;
-    } else if (step === 4) {
+      this.hasEverWet = true;
+      this.setGridValue(this.wetGrid, u, gridV, brushRadiusPx / S, 1);
+      this.material.roughness = 0.36;
+      this.updateComposite();
+      return { blockedByUntreated, stain };
+    }
+
+    if (toolId === 'dryer') {
+      // 烘干清除水光层与 wetGrid 潮湿标记
+      this.eraseCircle(this.wetCtx, cx, cy, brushRadiusPx * 1.35, 1.0);
+      this.setGridValue(this.wetGrid, u, gridV, (brushRadiusPx * 1.3) / S, 0);
+      const report = this.getQualityReport();
+      this.material.roughness = 0.36 + (report.dryPct / 100) * 0.44;
+      if (report.dryPct >= 100) {
+        this.wetCtx.clearRect(0, 0, S, S);
+      }
+      this.updateComposite();
+      return {};
+    }
+
+    if (toolId === 'iron') {
       const pctx = this.polishCtx;
       const grad = pctx.createRadialGradient(cx, cy, 2, cx, cy, brushRadiusPx);
       grad.addColorStop(0, 'rgba(254, 249, 195, 0.22)');
@@ -787,11 +827,12 @@ export class WashableItem {
       pctx.beginPath();
       pctx.arc(cx, cy, brushRadiusPx, 0, Math.PI * 2);
       pctx.fill();
-      this.markGrid(this.polishGrid, u, gridV, (brushRadiusPx * 1.2) / S);
+      this.setGridValue(this.polishGrid, u, gridV, (brushRadiusPx * 1.25) / S, 1);
+      this.updateComposite();
+      return {};
     }
 
-    this.updateComposite();
-    return this.getStepProgress(step);
+    return {};
   }
 
   eraseCircle(ctx, x, y, r, alpha = 1.0) {
@@ -807,7 +848,7 @@ export class WashableItem {
     ctx.restore();
   }
 
-  markGrid(grid, u, v, radiusNorm) {
+  setGridValue(grid, u, v, radiusNorm, val) {
     const N = this.gridRes;
     const gx = u * N;
     const gy = v * N;
@@ -822,55 +863,64 @@ export class WashableItem {
         const dx = x + 0.5 - gx;
         const dy = y + 0.5 - gy;
         if (dx * dx + dy * dy <= rCells * rCells) {
-          grid[y * N + x] = 1;
+          grid[y * N + x] = val;
         }
       }
     }
   }
 
-  getGridProgress(grid) {
-    let filled = 0;
-    const total = Math.max(1, this.validCount);
-    for (let i = 0; i < grid.length; i++) {
-      if (this.validMask[i] && grid[i]) filled++;
-    }
-    const raw = filled / total;
-    // 真实 3D 模型包含背面 UV，刷净正面/主要可见面（约 42% 总 UV）即平滑达标 100%
-    const targetRatio = this.gltfScene ? 0.42 : 0.78;
-    return Math.min(100, Math.round((raw / targetRatio) * 100));
-  }
+  /**
+   * 实时计算 5 项独立质检指标（自由模式核心状态）
+   */
+  getQualityReport() {
+    // 1. 残留清理
+    const hazardsDone = this.removedHazards;
+    const hazardsTotal = this.totalHazards;
+    const hazardsOk = hazardsDone >= hazardsTotal;
 
-  getStepProgress(step) {
-    if (step === 0) {
-      return this.totalHazards === 0
-        ? 100
-        : Math.round((this.removedHazards / this.totalHazards) * 100);
-    }
-    if (step === 1) {
-      if (this.stains.length === 0) return 100;
-      const allDone = this.stains.every((s) => s.treated >= 0.85);
-      if (allDone) return 100;
-      const sum = this.stains.reduce((acc, s) => acc + Math.min(1, s.treated / 0.85), 0);
-      return Math.min(99, Math.round((sum / this.stains.length) * 100));
-    }
-    if (step === 2) return this.getGridProgress(this.cleanGrid);
-    if (step === 3) return this.getGridProgress(this.dryGrid);
-    if (step === 4) return this.getGridProgress(this.polishGrid);
-    return 100;
-  }
+    // 2. 污渍分解（逐块达标）
+    const totalStains = Math.max(1, this.stains.length);
+    const allTreated = this.stains.every((s) => s.treated >= 0.85);
+    const treatedSum = this.stains.reduce((acc, s) => acc + Math.min(1, s.treated / 0.85), 0);
+    const treatedPct = allTreated ? 100 : Math.min(99, Math.round((treatedSum / totalStains) * 100));
 
-  finalizeStepVisual(step) {
-    const S = this.texSize;
-    if (step === 2) {
-      this.dirtCtx.clearRect(0, 0, S, S);
-      this.foamCtx.clearRect(0, 0, S, S);
-    } else if (step === 3) {
-      this.wetCtx.clearRect(0, 0, S, S);
-      this.material.roughness = 0.78;
-    } else if (step === 4) {
-      this.polishCtx.clearRect(0, 0, S, S);
+    // 3. 表面冲刷净度（逐块冲净达标）
+    const allRinsed = this.stains.every((s) => s.rinsed >= 0.85);
+    const rinsedSum = this.stains.reduce((acc, s) => acc + Math.min(1, s.rinsed / 0.85), 0);
+    const cleanPct = allRinsed ? 100 : Math.min(99, Math.round((rinsedSum / totalStains) * 100));
+
+    // 4. 干燥度（初始 100%，被水枪冲湿后会下降，吹风可实时恢复至 100%）
+    let wetCells = 0;
+    const validTotal = Math.max(1, this.validCount);
+    for (let i = 0; i < this.wetGrid.length; i++) {
+      if (this.wetGrid[i]) wetCells++;
     }
-    this.updateComposite();
+    const dryPct =
+      wetCells <= 2 ? 100 : Math.max(0, Math.round((1 - wetCells / (validTotal * 0.7)) * 100));
+
+    // 5. 蒸汽精修度
+    let polishedCells = 0;
+    for (let i = 0; i < this.polishGrid.length; i++) {
+      if (this.validMask[i] && this.polishGrid[i]) polishedCells++;
+    }
+    const targetPolishRatio = this.gltfScene ? 0.36 : 0.65;
+    const polishPct = Math.min(100, Math.round((polishedCells / validTotal / targetPolishRatio) * 100));
+
+    // 是否可交付：清理完残留且净度 >= 60% 即可随时交货；全达标则完美发光
+    const canDeliver = hazardsOk && cleanPct >= 60;
+    const isAllPerfect = hazardsOk && treatedPct >= 100 && cleanPct >= 100 && dryPct >= 100 && polishPct >= 100;
+
+    return {
+      hazardsDone,
+      hazardsTotal,
+      hazardsOk,
+      treatedPct,
+      cleanPct,
+      dryPct,
+      polishPct,
+      canDeliver,
+      isAllPerfect,
+    };
   }
 
   /**

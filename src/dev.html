@@ -19,7 +19,7 @@
     <!-- 顶部 HUD 栏 -->
     <header class="top-hud">
       <div class="brand-stats">
-        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.6</span></div>
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.7</span></div>
         <div class="stat-pill">
           <span class="stat-icon">💰</span>
           <div>
@@ -50,32 +50,31 @@
       </div>
     </header>
 
-    <!-- 顶部固定 5 步工序进度条 -->
-    <div class="stepper-bar">
-      <div class="step-item active" data-step="0">
-        <div class="step-circle">1</div>
-        <div class="step-label">检 · 预处理</div>
-      </div>
-      <div class="step-line"></div>
-      <div class="step-item" data-step="1">
-        <div class="step-circle">2</div>
-        <div class="step-label">去 · 选药去渍</div>
-      </div>
-      <div class="step-line"></div>
-      <div class="step-item" data-step="2">
-        <div class="step-circle">3</div>
-        <div class="step-label">洗 · 旋刷冲刷</div>
-      </div>
-      <div class="step-line"></div>
-      <div class="step-item" data-step="3">
-        <div class="step-circle">4</div>
-        <div class="step-label">干 · 暖风烘干</div>
-      </div>
-      <div class="step-line"></div>
-      <div class="step-item" data-step="4">
-        <div class="step-circle">5</div>
-        <div class="step-label">整 · 精修交付</div>
-      </div>
+    <!-- 顶部实时质检仪表盘（自由流程，随时可切工具补洗与交付） -->
+    <div class="quality-bar">
+      <button class="q-pill" data-tool="glove" id="q-hazards" title="点击切换检视手套">
+        <span>🧤 残留</span>
+        <strong id="q-hazards-val">0/3</strong>
+      </button>
+      <button class="q-pill" data-tool="potion" id="q-treated" title="点击切换去污药剂">
+        <span>🧪 分解</span>
+        <strong id="q-treated-val">0%</strong>
+      </button>
+      <button class="q-pill" data-tool="water" id="q-clean" title="点击切换高压水枪">
+        <span>🚿 净度</span>
+        <strong id="q-clean-val">0%</strong>
+      </button>
+      <button class="q-pill done" data-tool="dryer" id="q-dry" title="点击切换恒温吹风">
+        <span>💨 干燥</span>
+        <strong id="q-dry-val">100%</strong>
+      </button>
+      <button class="q-pill" data-tool="iron" id="q-polish" title="点击切换蒸汽精修">
+        <span>✨ 精修</span>
+        <strong id="q-polish-val">0%</strong>
+      </button>
+      <button class="deliver-btn" id="btn-deliver" disabled title="清理完残留且净度达到 60% 即可随时交付">
+        📦 打包交付
+      </button>
     </div>
 
     <!-- 左上角新手引导 + 当前生效 Buff 栏 -->
@@ -112,14 +111,14 @@
         </div>
       </div>
 
-      <!-- 当前步骤进度条 -->
+      <!-- 综合洗护完成度 -->
       <div class="progress-wrap">
         <div class="progress-label">
-          <span id="step-action-name">清理隐患点</span>
-          <span id="step-progress-pct">0%</span>
+          <span>📋 综合质检完成度</span>
+          <span id="overall-progress-pct">0%</span>
         </div>
         <div class="progress-track">
-          <div class="progress-fill" id="step-progress-fill" style="width: 0%"></div>
+          <div class="progress-fill" id="overall-progress-fill" style="width: 0%"></div>
         </div>
       </div>
 
@@ -134,21 +133,17 @@
       </div>
     </div>
 
-    <!-- 底部工具栏 + 步骤 2 专属药水选择器 -->
+    <!-- 底部自由工具箱 + 药水选择器 -->
     <div class="tool-dock">
       <!-- 鼠标瞄准污渍实时提示 -->
       <div class="aim-pill" id="aim-pill" style="display:none;">当前瞄准：🍳 顽固油渍</div>
 
-      <!-- 4 瓶药水选择器（仅步骤 2 显示） -->
+      <!-- 4 瓶药水选择器（拿起去污药剂时展开） -->
       <div class="potion-bar" id="potion-bar" style="display:none;"></div>
 
-      <div class="active-tool-card">
-        <div class="tool-emoji" id="tool-emoji">🧤</div>
-        <div>
-          <div class="tool-name" id="tool-name">检视手套</div>
-          <div class="tool-tip" id="tool-tip">点击发光的红色隐患点（口袋杂物/鞋带/碎屑）</div>
-        </div>
-      </div>
+      <!-- 5 槽自由工具箱 -->
+      <div class="toolbox-bar" id="toolbox-bar"></div>
+      <div class="tool-tip-banner" id="tool-tip-banner">🧤 检视手套：点击衣物表面发光的残留物</div>
     </div>
 
     <!-- 右侧手洗品类与工具升级面板 -->

@@ -2,46 +2,49 @@
  * 洗衣物语 3D（v0.3.0 纯手洗精修版）- 核心配置数据
  */
 
-export const STEPS = [
+/**
+ * 自由工具箱定义（随时自由切换，不锁死工序，支持快捷键 Q/W/E/R/T）
+ */
+export const TOOLS = [
   {
-    id: 0,
-    name: '检 · 预处理',
-    toolEmoji: '🧤',
-    toolName: '检视手套',
-    toolTip: '点击物品上发光的红色隐患点（口袋杂物/鞋带/碎屑）',
-    actionLabel: '清理隐患点',
+    id: 'glove',
+    key: 'Q',
+    name: '检视手套',
+    shortName: '手套',
+    emoji: '🧤',
+    tip: '点击衣物表面发光的残留物（口袋杂物/U盘/耳机/泥块）',
   },
   {
-    id: 1,
-    name: '去 · 选药去渍',
-    toolEmoji: '🧪',
-    toolName: '定向去污药剂',
-    toolTip: '先在下方选对对应药水（快捷键 1~4），再左键涂抹污渍！用错会损毁衣物！',
-    actionLabel: '污渍分解进度',
+    id: 'potion',
+    key: 'W',
+    name: '去污药剂',
+    shortName: '药剂',
+    emoji: '🧪',
+    tip: '选对对应药水（快捷键 1~4）涂抹分解污渍，用错会损毁衣物！',
   },
   {
-    id: 2,
-    name: '洗 · 旋刷冲刷',
-    toolEmoji: '🚿',
-    toolName: '高压脉冲水枪 & 软毛旋刷',
-    toolTip: '左键按住细致冲刷表面，洗净泡沫与分解后的污垢',
-    actionLabel: '表面清洁度',
+    id: 'water',
+    key: 'E',
+    name: '高压水枪',
+    shortName: '水枪',
+    emoji: '🚿',
+    tip: '冲走已分解的污渍与泡沫（冲水会弄湿衣物，需随后吹干）',
   },
   {
-    id: 3,
-    name: '干 · 暖风烘干',
-    toolEmoji: '💨',
-    toolName: '恒温吹干机',
-    toolTip: '左键扫过潮湿区域，将水分彻底烘干',
-    actionLabel: '干燥度',
+    id: 'dryer',
+    key: 'R',
+    name: '恒温吹风',
+    shortName: '吹风',
+    emoji: '💨',
+    tip: '烘干被水枪冲湿的区域，恢复蓬松干爽',
   },
   {
-    id: 4,
-    name: '整 · 精修交付',
-    toolEmoji: '✨',
-    toolName: '蒸汽熨烫 & 留香护膜',
-    toolTip: '左键轻扫定型增香，准备评级收钱！',
-    actionLabel: '精修完成度',
+    id: 'iron',
+    key: 'T',
+    name: '蒸汽精修',
+    shortName: '精修',
+    emoji: '✨',
+    tip: '熨烫定型并喷涂留香护膜，提升最终完美评级',
   },
 ];
 
