@@ -215,3 +215,127 @@ export const TOOL_UPGRADES = [
     maxLevel: 5,
   },
 ];
+
+/**
+ * 随机事件池（带策略抉择与持续 Buff 效果）
+ */
+export const RANDOM_EVENTS = [
+  {
+    id: 'rainstorm',
+    emoji: '🌧️',
+    tag: '天气突发',
+    title: '突降暴雨 · 上班族急单潮',
+    desc: '外面下起倾盆大雨，几位淋湿泥泞的上班族冲进店里，希望你能加急把衣服洗干净！',
+    choices: [
+      {
+        label: '接下加急雨天单',
+        hint: '下一单报酬 +60%，口碑 +5',
+        effect: { buff: { id: 'rain_rush', name: '🌧️ 暴雨加急 (+60%报酬)', charges: 1, rewardMult: 1.6 }, rep: 5 },
+      },
+      {
+        label: '免费提供热毛巾与雨伞 (-¥15)',
+        hint: '花费 ¥15，口碑 +15，接下来 2 单小费翻倍',
+        cost: 15,
+        effect: { money: -15, rep: 15, buff: { id: 'warm_service', name: '☂️ 暖心好评 (小费×2)', charges: 2, tipMult: 2 } },
+      },
+    ],
+  },
+  {
+    id: 'lost_ring',
+    emoji: '💍',
+    tag: '失物奇遇',
+    title: '口袋里的求婚钻戒',
+    desc: '你在整理待洗衣服时，摸到一枚闪闪发光的求婚钻戒！失主正满头大汗地打来电话询问……',
+    choices: [
+      {
+        label: '立刻原物奉还并收下谢礼',
+        hint: '直接获得 +¥80 感谢费，口碑 +15',
+        effect: { money: 80, rep: 15 },
+      },
+      {
+        label: '归还钻戒并婉拒谢礼',
+        hint: '口碑暴涨 +35，获【诚信招牌】3 单小费翻倍',
+        effect: { rep: 35, buff: { id: 'honest_brand', name: '🏅 诚信招牌 (小费×2)', charges: 3, tipMult: 2 } },
+      },
+    ],
+  },
+  {
+    id: 'streamer',
+    emoji: '🎥',
+    tag: '热点事件',
+    title: '解压博主现场直播洗护',
+    desc: '一位百万粉丝的解压博主路过你的小店，想架起手机直播你亲手去渍冲刷的全过程！',
+    choices: [
+      {
+        label: '接受直播挑战！',
+        hint: '下一单若以 S 级完成，爆赚 +¥150 打赏与 +25 口碑',
+        effect: { buff: { id: 'live_challenge', name: '🎥 直播挑战 (S级+¥150)', charges: 1, liveBonus: 150 } },
+      },
+      {
+        label: '低调婉拒，给张店铺名片',
+        hint: '稳健获得 +¥30 宣传收益与 +5 口碑',
+        effect: { money: 30, rep: 5 },
+      },
+    ],
+  },
+  {
+    id: 'salesman',
+    emoji: '🧴',
+    tag: '神秘商贩',
+    title: '推销员的浓缩去渍原液',
+    desc: '门口来了位背着大包的推销员，神秘兮兮地兜售号称“高效浓缩去渍原液”的试用品，只需 ¥35。',
+    choices: [
+      {
+        label: '花 ¥35 赌一把试试',
+        hint: '70% 获【浓缩神液】2 单刷头+40%且报酬+40%；30% 买到兑水货',
+        cost: 35,
+        effect: { gamble: true, cost: 35 },
+      },
+      {
+        label: '坚持使用正规药剂',
+        hint: '稳妥省钱，手艺口碑 +4',
+        effect: { rep: 4 },
+      },
+    ],
+  },
+  {
+    id: 'lucky_cat',
+    emoji: '🐱',
+    tag: '温馨日常',
+    title: '胖橘猫来洗衣店蹭暖气',
+    desc: '一只毛茸茸的流浪胖橘猫钻进店里打呼噜，路过的顾客们都被吸引进来拍照围观！',
+    choices: [
+      {
+        label: '买猫罐头留它当招财猫 (-¥20)',
+        hint: '口碑 +12，接下来 3 单每单额外吸引 +¥25 小费',
+        cost: 20,
+        effect: { money: -20, rep: 12, buff: { id: 'lucky_cat', name: '🐱 招财橘猫 (+¥25/单)', charges: 3, flatBonus: 25 } },
+      },
+      {
+        label: '温柔抱到门外晒太阳',
+        hint: '店面一尘不染，下一单刷洗速度更顺畅',
+        effect: { rep: 5, buff: { id: 'clean_shop', name: '✨ 洁净工坊 (刷头+20%)', charges: 1, brushBoost: 12 } },
+      },
+    ],
+  },
+  {
+    id: 'water_pressure',
+    emoji: '⚡',
+    tag: '设备突发',
+    title: '街道水管检修 · 水压波动',
+    desc: '社区通知临时检修水管，水龙头水压忽大忽小，但客人的脏衣服还在等着洗呢！',
+    choices: [
+      {
+        label: '启用备用高压增压泵 (-¥25)',
+        hint: '水压直接拉满！接下来 2 单刷头范围大幅提升',
+        cost: 25,
+        effect: { money: -25, buff: { id: 'turbo_pump', name: '💧 涡轮增压 (刷头+35%)', charges: 2, brushBoost: 22 } },
+      },
+      {
+        label: '手动节水精细慢洗',
+        hint: '省下开支，获得社区节水环保补贴 +¥25',
+        effect: { money: 25, rep: 6 },
+      },
+    ],
+  },
+];

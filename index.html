@@ -19,7 +19,7 @@
     <!-- 顶部 HUD 栏 -->
     <header class="top-hud">
       <div class="brand-stats">
-        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.3</span></div>
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.4</span></div>
         <div class="stat-pill">
           <span class="stat-icon">💰</span>
           <div>
@@ -44,6 +44,7 @@
       </div>
 
       <div class="top-actions">
+        <button class="icon-btn event-trigger-btn" id="btn-trigger-event" title="触发随机事件">🎲 突发事件</button>
         <button class="icon-btn" id="btn-catalog" title="洗洗图鉴">📖 洗洗图鉴</button>
         <button class="icon-btn" id="btn-sound" title="开关音效">🔊 音效开</button>
       </div>
@@ -77,10 +78,13 @@
       </div>
     </div>
 
-    <!-- 左上角新手引导 -->
-    <aside class="quest-banner" id="quest-banner">
-      <div class="quest-tag">手洗指南</div>
-      <div class="quest-text" id="quest-text">点击 3D 物品上红色发光的隐患点完成预处理！</div>
+    <!-- 左上角新手引导 + 当前生效 Buff 栏 -->
+    <aside class="quest-stack">
+      <div class="quest-banner" id="quest-banner">
+        <div class="quest-tag">手洗指南</div>
+        <div class="quest-text" id="quest-text">点击 3D 物品上红色发光的隐患点完成预处理！</div>
+      </div>
+      <div class="buff-bar" id="buff-bar"></div>
     </aside>
 
     <!-- 左下角当前订单信息卡 -->
@@ -166,6 +170,17 @@
           <div class="res-row total" id="res-total-row"><span>本单总计</span><span id="res-total">+¥54</span></div>
         </div>
         <button class="primary-btn" id="btn-next-order">接取下一单 ✨</button>
+      </div>
+    </div>
+
+    <!-- 随机事件抉择弹窗 -->
+    <div class="modal-backdrop" id="event-modal" style="display:none;">
+      <div class="event-card">
+        <div class="event-tag" id="event-tag">突发事件</div>
+        <div class="event-emoji" id="event-emoji">🌧️</div>
+        <h2 id="event-title">突降暴雨 · 上班族急单潮</h2>
+        <p class="event-desc" id="event-desc">外面下起倾盆大雨……</p>
+        <div class="event-choices" id="event-choices"></div>
       </div>
     </div>
 

@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { STEPS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS } from './data.js';
+import { STEPS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS } from './data.js';
 import { WashableItem } from './washableItems.js';
 import { sound } from './audio.js';
 
@@ -21,6 +21,8 @@ class HandWashGame {
       isVipOrder: false,
       orderBonusEarned: 0,
       orderFinished: false,
+      activeBuffs: [],
+      lastEventId: null,
     };
 
     // Three.js 渲染初始化
@@ -254,7 +256,8 @@ class HandWashGame {
     this.brushCursor.position.copy(washHit.point).addScaledVector(normal, 0.035);
     this.brushCursor.lookAt(this.brushCursor.position.clone().add(normal));
 
-    const scale = 1 + this.state.toolLevels.brush_size * 0.2;
+    const buffBrushScale = this.getBuffBrushBoost() > 0 ? 0.25 : 0;
+    const scale = 1 + this.state.toolLevels.brush_size * 0.2 + buffBrushScale;
     this.brushCursor.scale.set(scale, scale, 1);
 
     if (this.state.currentStep === 1) {
@@ -323,7 +326,7 @@ class HandWashGame {
 
     const washHit = hits.find((h) => h.object.userData.washable && h.uv);
     if (!washHit) return;
-    const brushRadius = 42 + this.state.toolLevels.brush_size * 10;
+    const brushRadius = 42 + this.state.toolLevels.brush_size * 10 + this.getBuffBrushBoost();
 
     // 步骤 1：定向选药去渍（一一对应检测）
     if (step === 1) {
@@ -431,18 +434,23 @@ class HandWashGame {
     const tipRate = grade === 'S' ? 0.35 : grade === 'A' ? 0.15 : 0;
 
     const soapMult = 1 + this.state.toolLevels.premium_soap * 0.3;
+    const buffStats = this.consumeOrderBuffs(grade);
+
     const base = Math.round(
-      (this.state.isVipOrder ? this.currentItemDef.vipReward : this.currentItemDef.baseReward) * soapMult
+      (this.state.isVipOrder ? this.currentItemDef.vipReward : this.currentItemDef.baseReward) *
+        soapMult *
+        buffStats.rewardMult
     );
-    const tip = Math.round(base * tipRate);
-    const bonus = this.state.orderBonusEarned;
+    const tip = Math.round(base * tipRate * buffStats.tipMult);
+    const bonus = this.state.orderBonusEarned + buffStats.extraMoney;
     const total = base + tip + bonus;
 
     this.state.money += total;
-    this.state.reputation += grade === 'S' ? 8 : grade === 'A' ? 4 : 1;
+    this.state.reputation += (grade === 'S' ? 8 : grade === 'A' ? 4 : 1) + buffStats.extraRep;
 
     sound.playCash();
     this.updateHUD();
+    this.renderBuffBar();
     this.renderPanel();
     this.updateQuest();
 
@@ -451,14 +459,17 @@ class HandWashGame {
     gradeEl.className = 'result-grade';
     document.getElementById('res-title').textContent = `${this.currentItemDef.name} · 清洗完成！`;
     document.getElementById('res-subtitle').textContent =
-      grade === 'S'
+      buffStats.extraNote ||
+      (grade === 'S'
         ? `完好度 ${integrity}%！药水精准零损伤，顾客给出五星好评！`
-        : `完好度 ${integrity}%，存在少量药水误伤痕迹，下次记得看准污渍选药水哦。`;
+        : `完好度 ${integrity}%，存在少量药水误伤痕迹，下次记得看准污渍选药水哦。`);
     document.getElementById('res-base').textContent = `+¥${base}`;
     document.getElementById('res-tip').textContent = `+¥${tip}`;
     const bonusRow = document.getElementById('res-bonus-row');
     if (bonus > 0) {
       bonusRow.style.display = 'flex';
+      bonusRow.querySelector('span').textContent =
+        buffStats.extraMoney > 0 ? '事件/失物额外奖励' : '口袋失物彩蛋';
       document.getElementById('res-bonus').textContent = `+¥${bonus}`;
     } else {
       bonusRow.style.display = 'none';
@@ -650,6 +661,127 @@ class HandWashGame {
     setTimeout(() => div.remove(), 2500);
   }
 
+  /**
+   * 汇总当前 Buff 提供的刷头尺寸加成
+   */
+  getBuffBrushBoost() {
+    return this.state.activeBuffs.reduce((sum, b) => sum + (b.brushBoost || 0), 0);
+  }
+
+  /**
+   * 订单完成时结算所有生效 Buff 并扣减剩余次数
+   */
+  consumeOrderBuffs(grade) {
+    let rewardMult = 1;
+    let tipMult = 1;
+    let extraMoney = 0;
+    let extraRep = 0;
+    let extraNote = '';
+
+    for (const b of this.state.activeBuffs) {
+      if (b.rewardMult) rewardMult *= b.rewardMult;
+      if (b.tipMult) tipMult *= b.tipMult;
+      if (b.flatBonus) extraMoney += b.flatBonus;
+      if (b.liveBonus) {
+        if (grade === 'S') {
+          extraMoney += b.liveBonus;
+          extraRep += 25;
+          extraNote = `🎥 直播挑战大成功！S 级完美手艺赢得观众狂刷打赏 +¥${b.liveBonus}！`;
+        } else {
+          extraNote = '🎥 直播结束，可惜未达 S 级无伤评级，未能触发额外打赏。';
+        }
+      }
+      b.charges--;
+    }
+
+    this.state.activeBuffs = this.state.activeBuffs.filter((b) => b.charges > 0);
+    return { rewardMult, tipMult, extraMoney, extraRep, extraNote };
+  }
+
+  addBuff(buffDef) {
+    const existing = this.state.activeBuffs.find((b) => b.id === buffDef.id);
+    if (existing) {
+      existing.charges += buffDef.charges;
+    } else {
+      this.state.activeBuffs.push({ ...buffDef });
+    }
+    this.renderBuffBar();
+  }
+
+  renderBuffBar() {
+    const bar = document.getElementById('buff-bar');
+    bar.innerHTML = '';
+    this.state.activeBuffs.forEach((b) => {
+      const div = document.createElement('div');
+      div.className = 'buff-pill';
+      div.innerHTML = `<span>${b.name}</span><span class="buff-charges">剩 ${b.charges} 单</span>`;
+      bar.appendChild(div);
+    });
+  }
+
+  /**
+   * 弹出随机事件抉择窗口
+   */
+  triggerRandomEvent() {
+    const candidates = RANDOM_EVENTS.filter((e) => e.id !== this.state.lastEventId);
+    const ev = candidates[Math.floor(Math.random() * candidates.length)];
+    this.state.lastEventId = ev.id;
+
+    sound.playStepDone();
+    document.getElementById('event-tag').textContent = ev.tag;
+    document.getElementById('event-emoji').textContent = ev.emoji;
+    document.getElementById('event-title').textContent = ev.title;
+    document.getElementById('event-desc').textContent = ev.desc;
+
+    const choicesEl = document.getElementById('event-choices');
+    choicesEl.innerHTML = '';
+    ev.choices.forEach((choice) => {
+      const btn = document.createElement('button');
+      btn.className = 'event-choice-btn';
+      const lackMoney = choice.cost && this.state.money < choice.cost;
+      btn.disabled = Boolean(lackMoney);
+      btn.innerHTML = `
+        <div class="event-choice-title">${choice.label}${lackMoney ? '（资金不足）' : ''}</div>
+        <div class="event-choice-hint">${choice.hint}</div>
+      `;
+      btn.addEventListener('click', () => this.resolveEventChoice(choice));
+      choicesEl.appendChild(btn);
+    });
+
+    document.getElementById('event-modal').style.display = 'flex';
+  }
+
+  resolveEventChoice(choice) {
+    const eff = choice.effect || {};
+    if (eff.gamble) {
+      this.state.money = Math.max(0, this.state.money - eff.cost);
+      if (Math.random() < 0.7) {
+        sound.playCash();
+        this.addBuff({
+          id: 'super_concentrate',
+          name: '✨ 浓缩神液 (刷头+40% / 报酬+40%)',
+          charges: 2,
+          brushBoost: 24,
+          rewardMult: 1.4,
+        });
+        this.showToast('🎉 捡到宝了！真是极品浓缩去渍原液，持续 2 单！');
+      } else {
+        sound.playErrorBuzz();
+        this.showToast('😅 哎呀！居然是兑水货，白花了 ¥35 当买个教训！');
+      }
+    } else {
+      if (eff.money) this.state.money = Math.max(0, this.state.money + eff.money);
+      if (eff.rep) this.state.reputation += eff.rep;
+      if (eff.buff) this.addBuff(eff.buff);
+      sound.playCash();
+      this.showToast(`✅ 事件已处理：${choice.label}`);
+    }
+
+    document.getElementById('event-modal').style.display = 'none';
+    this.updateHUD();
+    this.renderPanel();
+  }
+
   bindEvents() {
     const dom = this.renderer.domElement;
     dom.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -727,6 +859,13 @@ class HandWashGame {
     document.getElementById('btn-next-order').addEventListener('click', () => {
       document.getElementById('result-modal').style.display = 'none';
       this.spawnOrder(null, false);
+      // 首单完成后必触发一次随机事件，之后每单 65% 概率触发突发事件
+      if (this.state.completedOrders === 1 || Math.random() < 0.65) {
+        setTimeout(() => this.triggerRandomEvent(), 320);
+      }
+    });
+    document.getElementById('btn-trigger-event').addEventListener('click', () => {
+      this.triggerRandomEvent();
     });
     document.getElementById('btn-catalog').addEventListener('click', () => this.openCatalog());
     document.getElementById('btn-close-catalog').addEventListener('click', () => {
