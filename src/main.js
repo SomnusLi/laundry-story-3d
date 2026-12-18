@@ -306,10 +306,11 @@ class HandWashGame {
 
     const step = this.state.currentStep;
 
-    // 步骤 0：清理随机残留物（触发残留物奇遇事件或排雷彩蛋）
+    // 步骤 0：专门优先检测残留物对象，避免被模型其他部位遮挡，一点即中
     if (step === 0) {
       if (!isClick) return;
-      const hazardHit = hits.find((h) => h.object.userData.isHazard);
+      const hazardHits = this.raycaster.intersectObjects(this.currentItem.hazards, true);
+      const hazardHit = hazardHits.find((h) => h.object.userData.isHazard);
       if (hazardHit) {
         const resDef = hazardHit.object.userData.residueDef;
         const ok = this.currentItem.removeHazard(hazardHit.object.userData.hazardGroup);

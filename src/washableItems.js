@@ -147,11 +147,7 @@ export class WashableItem {
 
     this.group.add(holder);
 
-    // 遍历所有网格：赋予动态清洗材质并采样真实顶点与原生 UV
-    const tmpPos = new THREE.Vector3();
-    const tmpNorm = new THREE.Vector3();
-    const normMat = new THREE.Matrix3();
-
+    // 遍历所有网格：赋予动态清洗材质并统计有效 UV 网格
     holder.traverse((obj) => {
       if (!obj.isMesh || !obj.geometry) return;
       const geo = obj.geometry;
@@ -162,16 +158,11 @@ export class WashableItem {
       obj.receiveShadow = true;
       obj.userData.washable = true;
 
-      const posAttr = geo.attributes.position;
       const uvAttr = geo.attributes.uv;
-      const normAttr = geo.attributes.normal;
-      normMat.getNormalMatrix(obj.matrixWorld);
-
-      const stride = Math.max(1, Math.floor(posAttr.count / 180));
-      for (let i = 0; i < posAttr.count; i += stride) {
+      const stride = Math.max(1, Math.floor(uvAttr.count / 180));
+      for (let i = 0; i < uvAttr.count; i += stride) {
         const u = THREE.MathUtils.clamp(uvAttr.getX(i), 0.01, 0.99);
         const v = THREE.MathUtils.clamp(uvAttr.getY(i), 0.01, 0.99);
-
         const gx = Math.min(this.gridRes - 1, Math.floor(u * this.gridRes));
         const gy = Math.min(this.gridRes - 1, Math.floor(v * this.gridRes));
         const idx = gy * this.gridRes + gx;
@@ -179,22 +170,51 @@ export class WashableItem {
           this.validMask[idx] = 1;
           this.validCount++;
         }
-
-        tmpPos.fromBufferAttribute(posAttr, i).applyMatrix4(obj.matrixWorld);
-        let isTopFacing = true;
-        if (normAttr) {
-          tmpNorm.fromBufferAttribute(normAttr, i).applyMatrix3(normMat).normalize();
-          isTopFacing = tmpNorm.y > 0.25;
-        }
-        if (isTopFacing) {
-          this.surfaceSamples.push({
-            pos: tmpPos.clone(),
-            u,
-            v,
-          });
-        }
       }
     });
+
+    // 核心根治：从正上方发射密集外部射线，只取最外层第一个交点 hits[0]，
+    // 100% 保证污渍和残留物只落在玩家肉眼可见、鼠标直接可点的外表面！
+    this.sampleOuterVisibleSurface(holder, box2);
+  }
+
+  /**
+   * 外部物理射线采样：从模型包围盒正上方均匀向下发射射线，仅采集最外层表面交点
+   */
+  sampleOuterVisibleSurface(targetGroup, bounds) {
+    const raycaster = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const sizeX = bounds.max.x - bounds.min.x;
+    const sizeZ = bounds.max.z - bounds.min.z;
+    const startY = bounds.max.y + 4.0;
+    const steps = 14;
+
+    for (let ix = 1; ix < steps; ix++) {
+      for (let iz = 1; iz < steps; iz++) {
+        const rx = bounds.min.x + (ix / steps) * sizeX;
+        const rz = bounds.min.z + (iz / steps) * sizeZ;
+        raycaster.set(new THREE.Vector3(rx, startY, rz), downDir);
+        const hits = raycaster.intersectObject(targetGroup, true);
+        if (hits.length === 0) continue;
+
+        const topHit = hits[0];
+        if (!topHit.uv || !topHit.face) continue;
+
+        const worldNormal = topHit.face.normal
+          .clone()
+          .transformDirection(topHit.object.matrixWorld)
+          .normalize();
+        // 只保留外表面朝上的击中点
+        if (worldNormal.y < 0.2) continue;
+
+        this.surfaceSamples.push({
+          pos: topHit.point.clone(),
+          normal: worldNormal,
+          u: THREE.MathUtils.clamp(topHit.uv.x, 0.02, 0.98),
+          v: THREE.MathUtils.clamp(topHit.uv.y, 0.02, 0.98),
+        });
+      }
+    }
   }
 
   /**
@@ -469,21 +489,26 @@ export class WashableItem {
     const pool = this.surfaceSamples;
 
     picked.forEach((resDef, idx) => {
-      let pos = new THREE.Vector3((idx - 1) * 0.8, 0.5, (idx % 2 === 0 ? -0.3 : 0.3));
+      let chosenSample = {
+        pos: new THREE.Vector3((idx - 1) * 0.8, 0.5, idx % 2 === 0 ? -0.3 : 0.3),
+        normal: new THREE.Vector3(0, 1, 0),
+      };
       if (pool.length > 0) {
-        for (let tries = 0; tries < 30; tries++) {
-          const cand = pool[Math.floor(Math.random() * pool.length)].pos;
-          const farEnough = chosenPositions.every((p) => p.distanceTo(cand) > 0.65);
+        for (let tries = 0; tries < 35; tries++) {
+          const cand = pool[Math.floor(Math.random() * pool.length)];
+          const farEnough = chosenPositions.every((p) => p.distanceTo(cand.pos) > 0.65);
           if (farEnough) {
-            pos = cand.clone();
+            chosenSample = cand;
             break;
           }
-          pos = cand.clone();
+          chosenSample = cand;
         }
       }
-      pos.y += 0.12;
-      chosenPositions.push(pos);
-      this.addHazard([pos.x, pos.y, pos.z], resDef);
+      // 沿外表面法线向外抬高 0.16 米，彻底杜绝穿模埋进模型内部
+      const normal = chosenSample.normal || new THREE.Vector3(0, 1, 0);
+      const finalPos = chosenSample.pos.clone().addScaledVector(normal, 0.16);
+      chosenPositions.push(finalPos);
+      this.addHazard([finalPos.x, finalPos.y, finalPos.z], resDef);
     });
   }
 
