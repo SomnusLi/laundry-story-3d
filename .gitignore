@@ -1,0 +1,8 @@
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+.vite/
+# dist 目录中的临时分散资源忽略，保留可双击直接运行的离线单文件
+dist/assets/
+dist/index.html

@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>洗衣物语 3D - 从手搓到洗衣帝国</title>
+</head>
+<body>
+  <div id="app">
+    <!-- 3D 渲染画布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- 漂浮收益文字层 -->
+    <div id="floating-texts"></div>
+
+    <!-- 顶部 HUD 栏 -->
+    <header class="top-hud">
+      <div class="brand-stats">
+        <div class="logo-badge">🧼 洗衣物语 <span>3D</span></div>
+        <div class="stat-pill money-pill">
+          <span class="stat-icon">💰</span>
+          <div>
+            <div class="stat-value" id="money-display">¥50</div>
+            <div class="stat-sub" id="income-rate">¥0 / 秒</div>
+          </div>
+        </div>
+        <div class="stat-pill rep-pill">
+          <span class="stat-icon">⭐</span>
+          <div>
+            <div class="stat-value" id="rep-display">0</div>
+            <div class="stat-sub">店铺口碑</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- 三阶段视角切换 -->
+      <nav class="stage-switcher">
+        <button class="stage-btn active" data-stage="workbench" id="btn-stage-workbench">
+          <span class="stage-num">①</span> 手工作坊
+        </button>
+        <button class="stage-btn" data-stage="shop" id="btn-stage-shop">
+          <span class="stage-num">②</span> 自动化门店
+          <span class="badge-dot" id="badge-shop" style="display:none;">NEW</span>
+        </button>
+        <button class="stage-btn" data-stage="city" id="btn-stage-city">
+          <span class="stage-num">③</span> 城市分店帝国
+          <span class="badge-dot" id="badge-city" style="display:none;">NEW</span>
+        </button>
+      </nav>
+
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-catalog" title="洗洗图鉴">📖 图鉴</button>
+        <button class="icon-btn" id="btn-sound" title="开关音效">🔊</button>
+      </div>
+    </header>
+
+    <!-- 左上角新手引导 / 阶段目标 -->
+    <aside class="quest-banner" id="quest-banner">
+      <div class="quest-tag">当前目标</div>
+      <div class="quest-text" id="quest-text">在工作台完成第一件 T 恤的 5 步清洗！</div>
+    </aside>
+
+    <!-- 阶段一：工作台专属 UI -->
+    <section id="workbench-ui" class="stage-overlay active">
+      <!-- 顶部固定 5 步工序进度条 -->
+      <div class="stepper-bar">
+        <div class="step-item active" data-step="0">
+          <div class="step-circle">1</div>
+          <div class="step-label">检 · 预处理</div>
+        </div>
+        <div class="step-line"></div>
+        <div class="step-item" data-step="1">
+          <div class="step-circle">2</div>
+          <div class="step-label">去 · 涂泡沫</div>
+        </div>
+        <div class="step-line"></div>
+        <div class="step-item" data-step="2">
+          <div class="step-circle">3</div>
+          <div class="step-label">洗 · 冲刷去渍</div>
+        </div>
+        <div class="step-line"></div>
+        <div class="step-item" data-step="3">
+          <div class="step-circle">4</div>
+          <div class="step-label">干 · 暖风烘干</div>
+        </div>
+        <div class="step-line"></div>
+        <div class="step-item" data-step="4">
+          <div class="step-circle">5</div>
+          <div class="step-label">整 · 精修交付</div>
+        </div>
+      </div>
+
+      <!-- 当前订单信息卡（左下角） -->
+      <div class="order-card">
+        <div class="order-header">
+          <span class="order-badge" id="order-badge">普通单</span>
+          <span class="order-title" id="order-title">纯棉印花 T 恤</span>
+        </div>
+        <div class="order-desc" id="order-desc">顾客留言：不小心溅到了油点，口袋里好像落了东西…</div>
+        <div class="progress-wrap">
+          <div class="progress-label">
+            <span id="step-action-name">点击红色高亮处清理隐患</span>
+            <span id="step-progress-pct">0%</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="step-progress-fill" style="width: 0%"></div>
+          </div>
+        </div>
+        <div class="control-hints">
+          <span>🖱️ 左键：使用工具清洗</span>
+          <span>🖱️ 右键拖动：360°旋转物品</span>
+        </div>
+        <div class="quick-rotate">
+          <button class="mini-btn" id="btn-flip-item">🔄 翻转背面</button>
+          <button class="mini-btn" id="btn-reset-cam">🎯 重置视角</button>
+          <button class="mini-btn accent" id="btn-vip-order" style="display:none;">👑 接取 VIP 特护单</button>
+        </div>
+      </div>
+
+      <!-- 底部当前工具提示 -->
+      <div class="tool-dock">
+        <div class="active-tool-card">
+          <div class="tool-emoji" id="tool-emoji">🧤</div>
+          <div>
+            <div class="tool-name" id="tool-name">检视手套</div>
+            <div class="tool-tip" id="tool-tip">点击发光的隐患点（口袋杂物/鞋带/碎屑）</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 阶段二：自动化门店提示 -->
+    <section id="shop-ui" class="stage-overlay">
+      <div class="scene-info-card">
+        <h3>🏭 自动化洗护工坊</h3>
+        <p>购买专业洗护设备与员工，它们将在 3D 门店中持续自动运转并产生收益。鼠标左键拖动可环视门店。</p>
+      </div>
+    </section>
+
+    <!-- 阶段三：城市分店提示 -->
+    <section id="city-ui" class="stage-overlay">
+      <div class="scene-info-card">
+        <h3>🏙️ 全城洗衣帝国沙盘</h3>
+        <p>在不同商圈开设特色分店，解锁郊区中央工厂后，物流货车将在全城自动往返配送！</p>
+      </div>
+    </section>
+
+    <!-- 右侧经营与升级抽屉面板 -->
+    <aside class="right-panel">
+      <div class="panel-tabs">
+        <button class="panel-tab active" data-tab="tools">工具&品类</button>
+        <button class="panel-tab" data-tab="machines">自动化设备</button>
+        <button class="panel-tab" data-tab="branches">城市分店</button>
+      </div>
+      <div class="panel-content" id="panel-content">
+        <!-- 由 JS 动态渲染 -->
+      </div>
+    </aside>
+
+    <!-- 结算弹窗 -->
+    <div class="modal-backdrop" id="result-modal" style="display:none;">
+      <div class="result-card">
+        <div class="result-grade" id="res-grade">S</div>
+        <h2 id="res-title">清洗完成！焕然一新</h2>
+        <p class="res-subtitle" id="res-subtitle">顾客非常满意，给出了五星好评！</p>
+        <div class="res-stats">
+          <div class="res-row"><span>基础洗护费</span><span id="res-base">+¥30</span></div>
+          <div class="res-row"><span>完美评级小费</span><span id="res-tip">+¥12</span></div>
+          <div class="res-row" id="res-bonus-row" style="display:none;"><span>口袋失物彩蛋</span><span id="res-bonus">+¥15</span></div>
+          <div class="res-row total"><span>本单总计</span><span id="res-total">+¥42</span></div>
+        </div>
+        <button class="primary-btn" id="btn-next-order">接取下一单 ✨</button>
+      </div>
+    </div>
+
+    <!-- 洗洗图鉴弹窗 -->
+    <div class="modal-backdrop" id="catalog-modal" style="display:none;">
+      <div class="catalog-card">
+        <div class="catalog-header">
+          <h2>📖 洗洗物语图鉴</h2>
+          <button class="close-btn" id="btn-close-catalog">✕</button>
+        </div>
+        <div class="catalog-grid" id="catalog-grid"></div>
+      </div>
+    </div>
+
+    <!-- Toast 轻提示 -->
+    <div id="toast-container"></div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

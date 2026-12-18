@@ -1,0 +1,146 @@
+/**
+ * 纯 Web Audio API 程序化解压音效引擎（零外部音频依赖）
+ */
+class SoundEngine {
+  constructor() {
+    this.ctx = null;
+    this.enabled = true;
+    this.lastBrushTime = 0;
+  }
+
+  ensureContext() {
+    if (!this.enabled) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  toggle() {
+    this.enabled = !this.enabled;
+    return this.enabled;
+  }
+
+  /**
+   * 播放白噪音滤波音效（用于喷泡沫、水枪、吹风、刷洗）
+   */
+  playNoiseBurst(type = 'foam') {
+    const now = performance.now();
+    if (now - this.lastBrushTime < 75) return;
+    this.lastBrushTime = now;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const duration = type === 'dry' ? 0.14 : 0.09;
+    const bufferSize = Math.floor(ctx.sampleRate * duration);
+    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = (Math.random() * 2 - 1) * 0.35;
+    }
+
+    const noise = ctx.createBufferSource();
+    noise.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    const gain = ctx.createGain();
+
+    if (type === 'foam') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 2600 + Math.random() * 600;
+      filter.Q.value = 2.0;
+      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+    } else if (type === 'water') {
+      filter.type = 'bandpass';
+      filter.frequency.value = 1200 + Math.random() * 500;
+      filter.Q.value = 0.9;
+      gain.gain.setValueAtTime(0.16, ctx.currentTime);
+    } else if (type === 'dry') {
+      filter.type = 'lowpass';
+      filter.frequency.value = 520 + Math.random() * 140;
+      gain.gain.setValueAtTime(0.14, ctx.currentTime);
+    } else {
+      // 精修蒸汽声
+      filter.type = 'highpass';
+      filter.frequency.value = 3400;
+      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+    }
+
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+
+    noise.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    noise.start();
+  }
+
+  /**
+   * 播放清脆弹出声（清理口袋隐患/按钮点击）
+   */
+  playPop(pitch = 560) {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(pitch, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(pitch * 1.65, ctx.currentTime + 0.08);
+    gain.gain.setValueAtTime(0.18, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.1);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.11);
+  }
+
+  /**
+   * 播放步骤完成提示音
+   */
+  playStepDone() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const notes = [523.25, 659.25, 783.99];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      const start = ctx.currentTime + idx * 0.06;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.15, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.18);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.19);
+    });
+  }
+
+  /**
+   * 播放收银/购买成功音效
+   */
+  playCash() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const notes = [880, 1174.66, 1567.98];
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      const start = ctx.currentTime + idx * 0.055;
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.25);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    });
+  }
+}
+
+export const sound = new SoundEngine();
