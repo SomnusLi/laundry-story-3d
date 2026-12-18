@@ -2,6 +2,7 @@ import './style.css';
 import * as THREE from 'three';
 import { STEPS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS } from './data.js';
 import { WashableItem } from './washableItems.js';
+import { loadEmbeddedModel, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
 
 /**
@@ -13,7 +14,7 @@ class HandWashGame {
       money: 50,
       reputation: 0,
       completedOrders: 0,
-      unlockedItems: ['tshirt'],
+      unlockedItems: ['tshirt', 'sneaker', 'quilt', 'carpet'],
       catalogStats: { tshirt: 0, sneaker: 0, quilt: 0, carpet: 0 },
       toolLevels: { brush_size: 0, premium_soap: 0 },
       currentStep: 0,
@@ -77,12 +78,16 @@ class HandWashGame {
 
     this.currentItem = null;
     this.currentItemDef = null;
-    this.spawnOrder('tshirt', false);
 
     this.bindEvents();
     this.renderPanel();
     this.updateHUD();
     this.updateQuest();
+
+    // 预加载内联开源写实 3D 模型后派发第一单
+    preloadAllModels().then(() => {
+      this.spawnOrder('tshirt', false);
+    });
 
     this.clock = new THREE.Clock();
     this.animate();
@@ -162,7 +167,7 @@ class HandWashGame {
     this.renderPotionBar();
   }
 
-  spawnOrder(forceTypeId = null, isVip = false) {
+  async spawnOrder(forceTypeId = null, isVip = false) {
     if (this.currentItem) {
       this.workbenchGroup.remove(this.currentItem.group);
       this.currentItem.dispose();
@@ -171,7 +176,8 @@ class HandWashGame {
     const pool = this.state.unlockedItems;
     const typeId = forceTypeId || pool[Math.floor(Math.random() * pool.length)];
     this.currentItemDef = ITEM_TYPES.find((i) => i.id === typeId);
-    this.currentItem = new WashableItem(typeId, isVip);
+    const gltfScene = await loadEmbeddedModel(typeId);
+    this.currentItem = new WashableItem(typeId, isVip, gltfScene);
     this.workbenchGroup.add(this.currentItem.group);
 
     this.state.currentStep = 0;
@@ -300,21 +306,23 @@ class HandWashGame {
 
     const step = this.state.currentStep;
 
-    // 步骤 0：清理发光隐患
+    // 步骤 0：清理随机残留物（触发残留物奇遇事件或排雷彩蛋）
     if (step === 0) {
       if (!isClick) return;
       const hazardHit = hits.find((h) => h.object.userData.isHazard);
       if (hazardHit) {
-        const label = hazardHit.object.userData.hazardLabel;
+        const resDef = hazardHit.object.userData.residueDef;
         const ok = this.currentItem.removeHazard(hazardHit.object.userData.hazardGroup);
         if (ok) {
           sound.playPop(640);
-          this.spawnParticles(hazardHit.point, 0xfbbf24, 5);
-          if (label.includes('硬币')) {
-            this.state.orderBonusEarned += this.currentItemDef.hazardBonus;
-            this.showToast(`🪙 发现${label}！归还顾客获额外小费 +¥${this.currentItemDef.hazardBonus}`);
+          this.spawnParticles(hazardHit.point, 0xfbbf24, 6);
+          if (resDef.event) {
+            this.openEventModal(resDef.event);
           } else {
-            this.showToast(`🧤 已清理：${label}`);
+            if (resDef.instantMoney) this.state.money += resDef.instantMoney;
+            if (resDef.instantRep) this.state.reputation += resDef.instantRep;
+            this.updateHUD();
+            this.showToast(resDef.instantToast || `🧤 已清理：${resDef.label}`);
           }
           const pct = this.currentItem.getStepProgress(0);
           this.updateStepUI(pct);
@@ -720,13 +728,16 @@ class HandWashGame {
   }
 
   /**
-   * 弹出随机事件抉择窗口
+   * 弹出随机事件或残留物奇遇抉择窗口
    */
   triggerRandomEvent() {
     const candidates = RANDOM_EVENTS.filter((e) => e.id !== this.state.lastEventId);
     const ev = candidates[Math.floor(Math.random() * candidates.length)];
     this.state.lastEventId = ev.id;
+    this.openEventModal(ev);
+  }
 
+  openEventModal(ev) {
     sound.playStepDone();
     document.getElementById('event-tag').textContent = ev.tag;
     document.getElementById('event-emoji').textContent = ev.emoji;
