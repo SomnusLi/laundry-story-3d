@@ -4,6 +4,9 @@ import { STEPS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS }
 import { WashableItem } from './washableItems.js';
 import { loadEmbeddedModel, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
+import { telemetry } from './telemetry.js';
+
+const SETTINGS_STORAGE_KEY = 'laundry_story_settings_v1';
 
 /**
  * 洗衣物语 3D（v0.3.0 纯手洗精修版）- 主游戏控制器
@@ -79,6 +82,12 @@ class HandWashGame {
     this.currentItem = null;
     this.currentItemDef = null;
 
+    // 读取本地偏好设置并初始化后台报错监控（EmailJS）
+    this.loadSettings();
+    telemetry.init(this.settings.telemetryEnabled, () => ({
+      summary: `item=${this.currentItemDef ? this.currentItemDef.id : 'none'}, step=${this.state.currentStep}, money=${Math.floor(this.state.money)}, rep=${this.state.reputation}, orders=${this.state.completedOrders}`,
+    }));
+
     this.bindEvents();
     this.renderPanel();
     this.updateHUD();
@@ -86,6 +95,7 @@ class HandWashGame {
 
     // 预加载内联开源写实 3D 模型后派发第一单
     preloadAllModels().then(() => {
+      telemetry.log('开源 3D 模型预加载完成', 'INFO');
       this.spawnOrder('tshirt', false);
     });
 
@@ -212,6 +222,7 @@ class HandWashGame {
     this.updateIntegrityUI(100);
     this.updateStepUI(0);
     this.updateQuest();
+    telemetry.log(`派发新订单: ${this.currentItemDef.name} (VIP=${isVip})`, 'RUN');
   }
 
   spawnParticles(pos, colorHex, count = 3) {
@@ -884,9 +895,62 @@ class HandWashGame {
       document.getElementById('catalog-modal').style.display = 'none';
     });
 
-    document.getElementById('btn-sound').addEventListener('click', (e) => {
-      const on = sound.toggle();
-      e.target.textContent = on ? '🔊 音效开' : '🔇 静音';
+    // 设置弹窗（音效开关 & 报错上报）
+    const settingsModal = document.getElementById('settings-modal');
+    const toggleSound = document.getElementById('toggle-sound');
+    const toggleTelemetry = document.getElementById('toggle-telemetry');
+    const statusBox = document.getElementById('telemetry-status');
+
+    toggleSound.checked = this.settings.soundEnabled;
+    toggleTelemetry.checked = this.settings.telemetryEnabled;
+
+    const closeSettings = () => {
+      settingsModal.style.display = 'none';
+    };
+
+    document.getElementById('btn-settings').addEventListener('click', () => {
+      statusBox.style.display = 'none';
+      settingsModal.style.display = 'flex';
+    });
+    document.getElementById('btn-close-settings').addEventListener('click', closeSettings);
+    document.getElementById('btn-close-settings-x').addEventListener('click', closeSettings);
+
+    toggleSound.addEventListener('change', (e) => {
+      this.settings.soundEnabled = e.target.checked;
+      sound.enabled = this.settings.soundEnabled;
+      this.saveSettings();
+      if (sound.enabled) sound.playPop(560);
+    });
+
+    toggleTelemetry.addEventListener('change', (e) => {
+      this.settings.telemetryEnabled = e.target.checked;
+      telemetry.setEnabled(this.settings.telemetryEnabled);
+      this.saveSettings();
+    });
+
+    document.getElementById('btn-test-report').addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      statusBox.className = 'telemetry-status';
+      statusBox.textContent = '⏳ 正在打包本局日志与设备信息并发送至开发者邮箱...';
+      statusBox.style.display = 'block';
+      const res = await telemetry.sendTestReport();
+      statusBox.className = `telemetry-status ${res.ok ? 'ok' : 'err'}`;
+      statusBox.textContent = res.ok ? `✅ ${res.message}` : `❌ ${res.message}`;
+      btn.disabled = false;
+    });
+
+    document.getElementById('btn-copy-logs').addEventListener('click', async () => {
+      const txt = telemetry.exportLogsText();
+      try {
+        await navigator.clipboard.writeText(txt);
+        statusBox.className = 'telemetry-status ok';
+        statusBox.textContent = '✅ 已将完整运行日志与设备指纹复制到剪贴板！';
+      } catch {
+        statusBox.className = 'telemetry-status err';
+        statusBox.textContent = '❌ 剪贴板权限受限，请尝试直接点击手动上报。';
+      }
+      statusBox.style.display = 'block';
     });
 
     window.addEventListener('resize', () => {
@@ -894,6 +958,29 @@ class HandWashGame {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+  }
+
+  loadSettings() {
+    this.settings = { soundEnabled: true, telemetryEnabled: true };
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed.soundEnabled === 'boolean') this.settings.soundEnabled = parsed.soundEnabled;
+        if (typeof parsed.telemetryEnabled === 'boolean') this.settings.telemetryEnabled = parsed.telemetryEnabled;
+      }
+    } catch {
+      // 忽略本地存储异常
+    }
+    sound.enabled = this.settings.soundEnabled;
+  }
+
+  saveSettings() {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(this.settings));
+    } catch {
+      // 忽略本地存储异常
+    }
   }
 
   updatePointerNDC(e) {

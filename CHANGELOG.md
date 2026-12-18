@@ -2,6 +2,16 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 规范记录所有重要变更。
 
+## [0.6.0] - 2026-12-18
+
+### 新增 (Added)
+- **统一设置面板（`⚙ 设置`）**：
+  - 将原顶部独立的音效按钮收拢至设置弹窗中，提供“🎵 音乐与音效”与“🛡 自动报错监控上报”滑动开关，偏好自动持久化保存至 `localStorage`。
+- **移植 `void-vacuum` 同款 EmailJS 邮箱报错上报系统（`src/telemetry.js`）**：
+  - 沿用相同的 EmailJS 配置（`service_d4lflha` / `template_cdg2tqr` / 收件邮箱 `mike940916@gmail.com`）。
+  - 支持自动监听 `window.error`、`unhandledrejection`、`console.error`、`console.warn`，采集硬件/显卡/网络 IP 指纹、10 分钟合并限频与积压重试、超长自动 `.txt` Base64 附件及免费版降级重发兜底。
+  - 在设置弹窗中提供「📨 手动上报本局日志」与「📋 复制本局运行日志」快捷按钮。
+
 ## [0.5.2] - 2026-12-18
 
 ### 修复 (Fixed)
