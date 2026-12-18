@@ -704,7 +704,10 @@ export class WashableItem {
     }
 
     if (potion.targetStain === stain.typeId) {
-      stain.treated = Math.min(1, stain.treated + 0.15);
+      stain.treated = Math.min(1, stain.treated + 0.14);
+      if (stain.treated >= 0.85) {
+        stain.treated = 1;
+      }
       this.drawFoamDab(cx, cy, brushRadiusPx * 0.85, potion.foamColor);
       this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.55, 0.25);
       this.updateComposite();
@@ -845,8 +848,10 @@ export class WashableItem {
     }
     if (step === 1) {
       if (this.stains.length === 0) return 100;
-      const sum = this.stains.reduce((acc, s) => acc + s.treated, 0);
-      return Math.min(100, Math.round((sum / this.stains.length / 0.88) * 100));
+      const allDone = this.stains.every((s) => s.treated >= 0.85);
+      if (allDone) return 100;
+      const sum = this.stains.reduce((acc, s) => acc + Math.min(1, s.treated / 0.85), 0);
+      return Math.min(99, Math.round((sum / this.stains.length) * 100));
     }
     if (step === 2) return this.getGridProgress(this.cleanGrid);
     if (step === 3) return this.getGridProgress(this.dryGrid);
