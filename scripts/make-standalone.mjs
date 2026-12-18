@@ -39,6 +39,8 @@ if (standaloneHtml.includes('type="module"')) {
   throw new Error('构建校验失败：仍存在未替换的 type="module" 脚本标签！');
 }
 
-const outFile = path.join(distDir, 'laundry-story-3d.html');
-fs.writeFileSync(outFile, standaloneHtml, 'utf-8');
-console.log(`✅ 离线单文件构建与语法校验通过：${outFile} (${(standaloneHtml.length / 1024).toFixed(1)} KB)`);
+const rootOutFile = path.join(rootDir, 'play.html');
+const distOutFile = path.join(distDir, 'laundry-story-3d.html');
+fs.writeFileSync(rootOutFile, standaloneHtml, 'utf-8');
+fs.writeFileSync(distOutFile, standaloneHtml, 'utf-8');
+console.log(`✅ 离线单文件构建与语法校验通过：${rootOutFile} (${(standaloneHtml.length / 1024).toFixed(1)} KB)`);

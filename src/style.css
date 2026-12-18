@@ -586,3 +586,110 @@ body, html, #app {
   85% { opacity: 1; transform: translateY(0); }
   100% { opacity: 0; transform: translateY(-10px); }
 }
+
+/* 用错药水红闪警告层 */
+#damage-flash {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  background: radial-gradient(circle, rgba(239,68,68,0) 45%, rgba(239,68,68,0.45) 100%);
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+#damage-flash.show { opacity: 1; }
+
+/* 检出污渍标签 */
+.stain-tags-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-bottom: 10px;
+}
+.stain-tags-label { font-size: 11px; font-weight: 800; color: #64748b; }
+.stain-tags { display: flex; flex-wrap: wrap; gap: 4px; }
+.stain-chip {
+  font-size: 11px;
+  font-weight: 800;
+  color: #fff;
+  padding: 2px 7px;
+  border-radius: 99px;
+}
+
+/* 完好度条 */
+.integrity-fill {
+  background: linear-gradient(90deg, #22c55e, #4ade80);
+}
+.integrity-fill.warn {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+.integrity-fill.danger {
+  background: linear-gradient(90deg, #dc2626, #f43f5e);
+}
+
+/* 底部工具栏垂直布局 */
+.tool-dock {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 光标瞄准污渍提示 */
+.aim-pill {
+  background: rgba(15, 23, 42, 0.92);
+  color: #fef08a;
+  font-size: 12px;
+  font-weight: 800;
+  padding: 5px 14px;
+  border-radius: 99px;
+  box-shadow: 0 4px 12px rgba(0,0,0,0.2);
+}
+
+/* 4 瓶药水选择栏 */
+.potion-bar {
+  display: flex;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  padding: 6px 8px;
+  border-radius: 16px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  border: 1px solid rgba(255,255,255,0.95);
+}
+
+.potion-btn {
+  border: 2px solid transparent;
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  min-width: 96px;
+  transition: all 0.15s;
+}
+.potion-btn:hover { background: #f1f5f9; transform: translateY(-2px); }
+.potion-btn.active {
+  background: #fff;
+  transform: translateY(-3px);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.14);
+}
+.potion-btn-top { display: flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 800; color: #0f172a; }
+.potion-key {
+  font-size: 10px;
+  background: #e2e8f0;
+  color: #475569;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.potion-target { font-size: 10px; font-weight: 700; color: #64748b; }
+
+.result-grade.fail {
+  background: linear-gradient(135deg, #ef4444, #991b1b);
+  box-shadow: 0 8px 20px rgba(239, 68, 68, 0.4);
+}
+.res-row.total.fail { color: #dc2626; }

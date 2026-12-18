@@ -1,11 +1,11 @@
 import './style.css';
 import * as THREE from 'three';
-import { STEPS, ITEM_TYPES, TOOL_UPGRADES } from './data.js';
+import { STEPS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS } from './data.js';
 import { WashableItem } from './washableItems.js';
 import { sound } from './audio.js';
 
 /**
- * 洗衣物语 3D（纯手洗阶段）- 主游戏控制器
+ * 洗衣物语 3D（v0.3.0 纯手洗精修版）- 主游戏控制器
  */
 class HandWashGame {
   constructor() {
@@ -17,6 +17,7 @@ class HandWashGame {
       catalogStats: { tshirt: 0, sneaker: 0, quilt: 0, carpet: 0 },
       toolLevels: { brush_size: 0, premium_soap: 0 },
       currentStep: 0,
+      selectedPotionId: POTIONS[0].id,
       isVipOrder: false,
       orderBonusEarned: 0,
       orderFinished: false,
@@ -37,8 +38,8 @@ class HandWashGame {
 
     // 轨道镜头参数
     this.camTarget = new THREE.Vector3(0, 0.25, 0);
-    this.camSpherical = { theta: 0, phi: 0.85, radius: 5.8 };
-    this.targetSpherical = { theta: 0, phi: 0.85, radius: 5.8 };
+    this.camSpherical = { theta: 0, phi: 0.78, radius: 5.5 };
+    this.targetSpherical = { theta: 0, phi: 0.78, radius: 5.5 };
 
     // 交互状态
     this.raycaster = new THREE.Raycaster();
@@ -46,31 +47,32 @@ class HandWashGame {
     this.isLeftDown = false;
     this.isRightDown = false;
     this.lastPointer = { x: 0, y: 0 };
+    this.lastWrongToastTime = 0;
 
     // 3D 粒子池
     this.particles = [];
-    this.particleGeo = new THREE.SphereGeometry(0.065, 6, 6);
+    this.particleGeo = new THREE.SphereGeometry(0.055, 6, 6);
 
-    // 3D 刷头指示环（跟随鼠标贴合在待洗物品表面）
+    // 3D 表面贴合刷头指示环
     this.brushCursor = new THREE.Mesh(
-      new THREE.RingGeometry(0.28, 0.36, 28),
+      new THREE.RingGeometry(0.24, 0.31, 28),
       new THREE.MeshBasicMaterial({
         color: 0x0ea5e9,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.85,
+        opacity: 0.9,
       })
     );
     this.brushCursor.visible = false;
     this.scene.add(this.brushCursor);
 
-    // 搭建灯光与木质洗护台
     this.setupLights();
     this.workbenchGroup = new THREE.Group();
     this.buildWorkbenchTable();
     this.scene.add(this.workbenchGroup);
 
-    // 生成初始 T 恤订单
+    this.renderPotionBar();
+
     this.currentItem = null;
     this.currentItemDef = null;
     this.spawnOrder('tshirt', false);
@@ -85,7 +87,7 @@ class HandWashGame {
   }
 
   setupLights() {
-    const ambient = new THREE.AmbientLight(0xffffff, 0.82);
+    const ambient = new THREE.AmbientLight(0xffffff, 0.85);
     this.scene.add(ambient);
 
     const dirLight = new THREE.DirectionalLight(0xfffbeb, 1.15);
@@ -103,49 +105,61 @@ class HandWashGame {
     this.scene.add(fillLight);
   }
 
-  /**
-   * 搭建温馨 3D 洗护工作台
-   */
   buildWorkbenchTable() {
     const table = new THREE.Mesh(
-      new THREE.BoxGeometry(7.6, 0.46, 5.4),
+      new THREE.BoxGeometry(7.8, 0.46, 5.4),
       new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.72 })
     );
     table.position.y = -0.24;
     table.receiveShadow = true;
     this.workbenchGroup.add(table);
 
-    // 防滑浅蓝洗护垫
     const mat = new THREE.Mesh(
-      new THREE.BoxGeometry(5.8, 0.04, 4.2),
-      new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.85 })
+      new THREE.BoxGeometry(6.0, 0.04, 4.3),
+      new THREE.MeshStandardMaterial({ color: 0xbae6fd, roughness: 0.88 })
     );
     mat.position.y = 0.0;
     mat.receiveShadow = true;
     this.workbenchGroup.add(mat);
 
-    // 桌面装饰洗剂瓶与小盆
-    const bottle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.25, 0.78, 16),
-      new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.3 })
-    );
-    bottle.position.set(-3.1, 0.39, -1.8);
-    bottle.castShadow = true;
-    this.workbenchGroup.add(bottle);
-
-    const soapBar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.18, 0.36),
-      new THREE.MeshStandardMaterial({ color: 0xfde047, roughness: 0.5 })
-    );
-    soapBar.position.set(-3.0, 0.1, -0.9);
-    soapBar.rotation.y = 0.25;
-    soapBar.castShadow = true;
-    this.workbenchGroup.add(soapBar);
+    // 桌面 4 瓶彩色去污药水装饰实体
+    POTIONS.forEach((p, idx) => {
+      const bottle = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.14, 0.16, 0.56, 14),
+        new THREE.MeshStandardMaterial({ color: p.color, roughness: 0.3 })
+      );
+      bottle.position.set(-3.35, 0.28, -1.6 + idx * 0.55);
+      bottle.castShadow = true;
+      this.workbenchGroup.add(bottle);
+    });
   }
 
-  /**
-   * 派发新 3D 待洗物品
-   */
+  renderPotionBar() {
+    const bar = document.getElementById('potion-bar');
+    bar.innerHTML = '';
+    POTIONS.forEach((p) => {
+      const btn = document.createElement('button');
+      btn.className = `potion-btn ${this.state.selectedPotionId === p.id ? 'active' : ''}`;
+      btn.dataset.potionId = p.id;
+      btn.style.borderColor = this.state.selectedPotionId === p.id ? p.color : 'transparent';
+      btn.innerHTML = `
+        <div class="potion-btn-top">
+          <span>${p.emoji} ${p.shortName}</span>
+          <span class="potion-key">${p.key}</span>
+        </div>
+        <div class="potion-target">${p.targetLabel}</div>
+      `;
+      btn.addEventListener('click', () => this.selectPotion(p.id));
+      bar.appendChild(btn);
+    });
+  }
+
+  selectPotion(potionId) {
+    this.state.selectedPotionId = potionId;
+    sound.playPop(540);
+    this.renderPotionBar();
+  }
+
   spawnOrder(forceTypeId = null, isVip = false) {
     if (this.currentItem) {
       this.workbenchGroup.remove(this.currentItem.group);
@@ -164,9 +178,9 @@ class HandWashGame {
     this.state.orderFinished = false;
 
     this.targetSpherical = {
-      theta: typeId === 'sneaker' ? 0.55 : 0,
-      phi: typeId === 'sneaker' ? 1.05 : 0.82,
-      radius: typeId === 'carpet' ? 6.6 : 5.6,
+      theta: typeId === 'sneaker' ? 0.65 : 0,
+      phi: typeId === 'sneaker' ? 1.0 : 0.76,
+      radius: typeId === 'carpet' ? 6.4 : 5.4,
     };
 
     const badge = document.getElementById('order-badge');
@@ -175,33 +189,40 @@ class HandWashGame {
     document.getElementById('order-title').textContent = `${this.currentItemDef.emoji} ${this.currentItemDef.name}`;
     document.getElementById('order-desc').textContent = this.currentItemDef.customerNote;
 
+    // 渲染本件随机检测到的污渍种类标签
+    const tagsEl = document.getElementById('stain-tags');
+    tagsEl.innerHTML = '';
+    this.currentItem.presentStainTypes.forEach((stId) => {
+      const st = STAIN_TYPES[stId];
+      const span = document.createElement('span');
+      span.className = 'stain-chip';
+      span.style.backgroundColor = st.colorHex;
+      span.textContent = `${st.emoji} ${st.name}`;
+      tagsEl.appendChild(span);
+    });
+
+    this.updateIntegrityUI(100);
     this.updateStepUI(0);
     this.updateQuest();
   }
 
-  spawnParticles(pos, step) {
-    const colorMap = {
-      1: 0xffffff,
-      2: 0x38bdf8,
-      3: 0xfde047,
-      4: 0xfbbf24,
-    };
+  spawnParticles(pos, colorHex, count = 3) {
     const mat = new THREE.MeshBasicMaterial({
-      color: colorMap[step] || 0xffffff,
+      color: colorHex,
       transparent: true,
       opacity: 0.9,
     });
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < count; i++) {
       const p = new THREE.Mesh(this.particleGeo, mat);
       p.position.copy(pos);
-      p.position.y += 0.08;
+      p.position.y += 0.06;
       p.userData = {
         vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 2.2,
-          1.2 + Math.random() * 1.8,
-          (Math.random() - 0.5) * 2.2
+          (Math.random() - 0.5) * 2.1,
+          1.1 + Math.random() * 1.7,
+          (Math.random() - 0.5) * 2.1
         ),
-        life: 0.42 + Math.random() * 0.25,
+        life: 0.4 + Math.random() * 0.22,
       };
       this.scene.add(p);
       this.particles.push(p);
@@ -209,37 +230,64 @@ class HandWashGame {
   }
 
   /**
-   * 更新 3D 表面刷头指示环位置
+   * 实时更新 3D 刷头光环 + 光标瞄准污渍类型提示
    */
-  updateBrushCursor() {
+  updateBrushCursorAndAim() {
+    const aimPill = document.getElementById('aim-pill');
     if (this.state.orderFinished || !this.currentItem || this.state.currentStep === 0) {
       this.brushCursor.visible = false;
+      aimPill.style.display = 'none';
       return;
     }
 
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const hits = this.raycaster.intersectObjects(this.currentItem.group.children, true);
-    const washHit = hits.find((h) => h.object.userData.washable && h.face);
+    const washHit = hits.find((h) => h.object.userData.washable && h.face && h.uv);
     if (!washHit) {
       this.brushCursor.visible = false;
+      aimPill.style.display = 'none';
       return;
     }
 
     this.brushCursor.visible = true;
     const normal = washHit.face.normal.clone().transformDirection(washHit.object.matrixWorld);
-    this.brushCursor.position.copy(washHit.point).addScaledVector(normal, 0.04);
+    this.brushCursor.position.copy(washHit.point).addScaledVector(normal, 0.035);
     this.brushCursor.lookAt(this.brushCursor.position.clone().add(normal));
 
-    const scale = 1 + this.state.toolLevels.brush_size * 0.22;
+    const scale = 1 + this.state.toolLevels.brush_size * 0.2;
     this.brushCursor.scale.set(scale, scale, 1);
 
-    const stepColors = { 1: 0xffffff, 2: 0x0ea5e9, 3: 0xf59e0b, 4: 0xfacc15 };
-    this.brushCursor.material.color.setHex(stepColors[this.state.currentStep] || 0x0ea5e9);
+    if (this.state.currentStep === 1) {
+      const potion = POTIONS.find((p) => p.id === this.state.selectedPotionId);
+      this.brushCursor.material.color.set(potion.color);
+
+      // 检测光标下方的污渍类型并提示玩家
+      const stain = this.currentItem.getStainAtUV(washHit.uv.x, washHit.uv.y);
+      if (stain && stain.treated < 0.98) {
+        const stDef = STAIN_TYPES[stain.typeId];
+        const isMatch = potion.targetStain === stain.typeId;
+        aimPill.style.display = 'block';
+        aimPill.textContent = isMatch
+          ? `✅ 瞄准：${stDef.emoji} ${stDef.name}（药水匹配！）`
+          : `⚠️ 瞄准：${stDef.emoji} ${stDef.name}（当前药水不匹配！）`;
+        aimPill.style.color = isMatch ? '#86efac' : '#fca5a5';
+      } else {
+        aimPill.style.display = 'none';
+      }
+    } else {
+      aimPill.style.display = 'none';
+      const stepColors = { 2: 0x0ea5e9, 3: 0xf59e0b, 4: 0xfacc15 };
+      this.brushCursor.material.color.setHex(stepColors[this.state.currentStep] || 0x0ea5e9);
+    }
   }
 
-  /**
-   * 处理工作台 3D 清洗与隐患清理交互
-   */
+  triggerDamageFlash() {
+    const el = document.getElementById('damage-flash');
+    el.classList.add('show');
+    clearTimeout(this._flashTimer);
+    this._flashTimer = setTimeout(() => el.classList.remove('show'), 220);
+  }
+
   handleWorkbenchPointer(isClick = false) {
     if (this.state.orderFinished || !this.currentItem) return;
 
@@ -249,7 +297,7 @@ class HandWashGame {
 
     const step = this.state.currentStep;
 
-    // 步骤 0：点击清理发光隐患点
+    // 步骤 0：清理发光隐患
     if (step === 0) {
       if (!isClick) return;
       const hazardHit = hits.find((h) => h.object.userData.isHazard);
@@ -258,7 +306,7 @@ class HandWashGame {
         const ok = this.currentItem.removeHazard(hazardHit.object.userData.hazardGroup);
         if (ok) {
           sound.playPop(640);
-          this.spawnParticles(hazardHit.point, 4);
+          this.spawnParticles(hazardHit.point, 0xfbbf24, 5);
           if (label.includes('硬币')) {
             this.state.orderBonusEarned += this.currentItemDef.hazardBonus;
             this.showToast(`🪙 发现${label}！归还顾客获额外小费 +¥${this.currentItemDef.hazardBonus}`);
@@ -273,16 +321,57 @@ class HandWashGame {
       return;
     }
 
-    // 步骤 1~4：按住拖动物品表面进行实时涂抹
     const washHit = hits.find((h) => h.object.userData.washable && h.uv);
     if (!washHit) return;
+    const brushRadius = 42 + this.state.toolLevels.brush_size * 10;
 
-    const brushRadius = 48 + this.state.toolLevels.brush_size * 12;
+    // 步骤 1：定向选药去渍（一一对应检测）
+    if (step === 1) {
+      const res = this.currentItem.applyPotionAtUV(
+        washHit.uv.x,
+        washHit.uv.y,
+        this.state.selectedPotionId,
+        brushRadius
+      );
+
+      if (res.status === 'match') {
+        const potion = POTIONS.find((p) => p.id === this.state.selectedPotionId);
+        sound.playNoiseBurst('foam');
+        this.spawnParticles(washHit.point, new THREE.Color(potion.color).getHex(), 3);
+        this.updateStepUI(res.progress);
+        if (res.progress >= 100) {
+          this.advanceStep();
+        }
+      } else if (res.status === 'wrong') {
+        sound.playErrorBuzz();
+        this.triggerDamageFlash();
+        this.spawnParticles(washHit.point, 0xef4444, 5);
+        this.updateIntegrityUI(res.integrity);
+
+        const now = performance.now();
+        if (now - this.lastWrongToastTime > 1100) {
+          this.lastWrongToastTime = now;
+          const stDef = STAIN_TYPES[res.stain.typeId];
+          const rightPotion = POTIONS.find((p) => p.id === stDef.potionId);
+          this.showToast(`⚠️ 药水用错！${stDef.emoji}${stDef.name} 需要用【${rightPotion.name}】！`);
+        }
+
+        if (res.integrity <= 0) {
+          this.failOrderRuined();
+        }
+      } else {
+        sound.playNoiseBurst('foam');
+        this.spawnParticles(washHit.point, 0xffffff, 1);
+      }
+      return;
+    }
+
+    // 步骤 2~4：冲刷、烘干、精修
     const pct = this.currentItem.applyToolAtUV(washHit.uv.x, washHit.uv.y, step, brushRadius);
-
-    const noiseType = step === 1 ? 'foam' : step === 2 ? 'water' : step === 3 ? 'dry' : 'polish';
+    const noiseType = step === 2 ? 'water' : step === 3 ? 'dry' : 'polish';
+    const pColor = step === 2 ? 0x38bdf8 : step === 3 ? 0xfde047 : 0xfbbf24;
     sound.playNoiseBurst(noiseType);
-    this.spawnParticles(washHit.point, step);
+    this.spawnParticles(washHit.point, pColor, 3);
     this.updateStepUI(pct);
 
     if (pct >= 100) {
@@ -303,6 +392,33 @@ class HandWashGame {
     }
   }
 
+  /**
+   * 完好度归零：衣物被药水严重烧毁，赔偿违约金
+   */
+  failOrderRuined() {
+    this.state.orderFinished = true;
+    this.brushCursor.visible = false;
+    const penalty = this.currentItemDef.penalty;
+    this.state.money = Math.max(0, this.state.money - penalty);
+    this.state.reputation = Math.max(0, this.state.reputation - 5);
+
+    this.updateHUD();
+    this.renderPanel();
+
+    const gradeEl = document.getElementById('res-grade');
+    gradeEl.textContent = '毁';
+    gradeEl.className = 'result-grade fail';
+    document.getElementById('res-title').textContent = `${this.currentItemDef.name} 已被化学损毁！`;
+    document.getElementById('res-subtitle').textContent = '多次使用错误去污剂导致面料严重腐蚀褪色，需赔偿顾客损失。';
+    document.getElementById('res-base').textContent = '¥0';
+    document.getElementById('res-tip').textContent = '¥0';
+    document.getElementById('res-bonus-row').style.display = 'none';
+    const totalRow = document.getElementById('res-total-row');
+    totalRow.className = 'res-row total fail';
+    document.getElementById('res-total').textContent = `-¥${penalty} (赔款)`;
+    document.getElementById('result-modal').style.display = 'flex';
+  }
+
   finishOrder() {
     this.state.orderFinished = true;
     this.brushCursor.visible = false;
@@ -310,24 +426,34 @@ class HandWashGame {
     this.state.catalogStats[this.currentItemDef.id] =
       (this.state.catalogStats[this.currentItemDef.id] || 0) + 1;
 
+    const integrity = this.currentItem.integrity;
+    const grade = integrity >= 90 ? 'S' : integrity >= 70 ? 'A' : 'B';
+    const tipRate = grade === 'S' ? 0.35 : grade === 'A' ? 0.15 : 0;
+
     const soapMult = 1 + this.state.toolLevels.premium_soap * 0.3;
     const base = Math.round(
       (this.state.isVipOrder ? this.currentItemDef.vipReward : this.currentItemDef.baseReward) * soapMult
     );
-    const tip = Math.round(base * 0.35);
+    const tip = Math.round(base * tipRate);
     const bonus = this.state.orderBonusEarned;
     const total = base + tip + bonus;
 
     this.state.money += total;
-    this.state.reputation += this.state.isVipOrder ? 15 : 5;
+    this.state.reputation += grade === 'S' ? 8 : grade === 'A' ? 4 : 1;
 
     sound.playCash();
     this.updateHUD();
     this.renderPanel();
     this.updateQuest();
 
-    document.getElementById('res-grade').textContent = 'S';
-    document.getElementById('res-title').textContent = `${this.currentItemDef.name} · 焕然一新！`;
+    const gradeEl = document.getElementById('res-grade');
+    gradeEl.textContent = grade;
+    gradeEl.className = 'result-grade';
+    document.getElementById('res-title').textContent = `${this.currentItemDef.name} · 清洗完成！`;
+    document.getElementById('res-subtitle').textContent =
+      grade === 'S'
+        ? `完好度 ${integrity}%！药水精准零损伤，顾客给出五星好评！`
+        : `完好度 ${integrity}%，存在少量药水误伤痕迹，下次记得看准污渍选药水哦。`;
     document.getElementById('res-base').textContent = `+¥${base}`;
     document.getElementById('res-tip').textContent = `+¥${tip}`;
     const bonusRow = document.getElementById('res-bonus-row');
@@ -337,8 +463,22 @@ class HandWashGame {
     } else {
       bonusRow.style.display = 'none';
     }
+    const totalRow = document.getElementById('res-total-row');
+    totalRow.className = 'res-row total';
     document.getElementById('res-total').textContent = `+¥${total}`;
     document.getElementById('result-modal').style.display = 'flex';
+  }
+
+  updateIntegrityUI(val) {
+    document.getElementById('integrity-pct').textContent = `${val}%`;
+    const fill = document.getElementById('integrity-fill');
+    fill.style.width = `${val}%`;
+    fill.className =
+      val >= 75
+        ? 'progress-fill integrity-fill'
+        : val >= 40
+        ? 'progress-fill integrity-fill warn'
+        : 'progress-fill integrity-fill danger';
   }
 
   updateStepUI(pct) {
@@ -358,6 +498,12 @@ class HandWashGame {
     document.getElementById('tool-emoji').textContent = stepDef.toolEmoji;
     document.getElementById('tool-name').textContent = stepDef.toolName;
     document.getElementById('tool-tip').textContent = stepDef.toolTip;
+
+    // 仅在步骤 1（去 · 选药去渍）展示 4 瓶药水选择器
+    document.getElementById('potion-bar').style.display = stepIdx === 1 ? 'flex' : 'none';
+    if (stepIdx !== 1) {
+      document.getElementById('aim-pill').style.display = 'none';
+    }
   }
 
   updateHUD() {
@@ -369,31 +515,23 @@ class HandWashGame {
   updateQuest() {
     const el = document.getElementById('quest-text');
     const step = this.state.currentStep;
-    if (this.state.completedOrders === 0) {
-      if (step === 0) el.textContent = '第 1 步：点击 3D T 恤上发光的红色隐患物（口袋纸巾/硬币/碎屑）';
-      else if (step === 1) el.textContent = '第 2 步：按住鼠标左键在 T 恤表面涂满白色去渍泡沫！';
-      else if (step === 2) el.textContent = '第 3 步：按住左键用高压水枪冲走污渍与泡沫！';
-      else if (step === 3) el.textContent = '第 4 步：按住左键吹干水分，恢复蓬松干爽！';
-      else el.textContent = '第 5 步：轻扫完成最后精修增香，准备收钱！';
-    } else if (!this.state.unlockedItems.includes('sneaker')) {
-      el.textContent = '太棒了！攒够 ¥80 即可在右侧解锁【👟 潮流限量运动鞋】！';
-    } else if (!this.state.unlockedItems.includes('quilt')) {
-      el.textContent = '升级你的高压喷头，继续攒钱解锁【🛏️ 蓬松绗缝被套】！';
-    } else if (!this.state.unlockedItems.includes('carpet')) {
-      el.textContent = '终极目标：解锁【🧶 重污波斯地毯】，体验极致解压冲刷！';
+    if (step === 0) {
+      el.textContent = '第 1 步：点击物品上红色发光的隐患物（口袋纸巾/硬币/鞋带/泥块）';
+    } else if (step === 1) {
+      el.textContent = '第 2 步：在底部选对对应药水（快捷键 1~4），对准污渍涂抹！用错会烧坏衣物！';
+    } else if (step === 2) {
+      el.textContent = '第 3 步：按住左键细致冲刷表面，洗净泡沫与分解后的污渍！';
+    } else if (step === 3) {
+      el.textContent = '第 4 步：按住左键用恒温吹风机烘干水分！';
     } else {
-      el.textContent = '🏆 全部 4 大手洗品类已解锁！可随时在右侧切换任意物品或挑战 VIP 特护单！';
+      el.textContent = '第 5 步：轻扫完成最后蒸汽精修增香，准备收钱！';
     }
   }
 
-  /**
-   * 渲染右侧手洗品类与工具升级面板
-   */
   renderPanel() {
     const container = document.getElementById('panel-content');
     container.innerHTML = '';
 
-    // 1. 可洗品类
     const sec1 = document.createElement('div');
     sec1.className = 'panel-section-title';
     sec1.textContent = '🧺 3D 洗护品类（点击可自由切换）';
@@ -424,7 +562,6 @@ class HandWashGame {
       container.appendChild(card);
     });
 
-    // 2. 手洗工具升级
     const sec2 = document.createElement('div');
     sec2.className = 'panel-section-title';
     sec2.textContent = '🛠️ 手洗工具升级';
@@ -465,7 +602,7 @@ class HandWashGame {
       this.state.money -= def.unlockCost;
       this.state.unlockedItems.push(id);
       sound.playCash();
-      this.showToast(`🎉 解锁新品类：${def.name}！已放在工作台上`);
+      this.showToast(`🎉 解锁新品类：${def.name}！`);
       this.spawnOrder(id, false);
     } else if (action === 'practice') {
       const def = ITEM_TYPES.find((i) => i.id === id);
@@ -484,7 +621,6 @@ class HandWashGame {
 
     this.updateHUD();
     this.renderPanel();
-    this.updateQuest();
   }
 
   openCatalog() {
@@ -542,7 +678,7 @@ class HandWashGame {
           Math.min(1.42, this.targetSpherical.phi - dy * 0.007)
         );
       } else {
-        this.updateBrushCursor();
+        this.updateBrushCursorAndAim();
         if (this.isLeftDown) {
           this.handleWorkbenchPointer(false);
         }
@@ -554,13 +690,20 @@ class HandWashGame {
       this.isRightDown = false;
     });
 
+    // 键盘 1~4 快捷切换药水
+    window.addEventListener('keydown', (e) => {
+      if (this.state.currentStep !== 1) return;
+      const match = POTIONS.find((p) => p.key === e.key);
+      if (match) this.selectPotion(match.id);
+    });
+
     dom.addEventListener(
       'wheel',
       (e) => {
         e.preventDefault();
         this.targetSpherical.radius = Math.max(
-          3.4,
-          Math.min(9.5, this.targetSpherical.radius + e.deltaY * 0.008)
+          3.2,
+          Math.min(9.2, this.targetSpherical.radius + e.deltaY * 0.008)
         );
       },
       { passive: false }
@@ -573,12 +716,12 @@ class HandWashGame {
       sound.playPop(420);
     });
     document.getElementById('btn-reset-cam').addEventListener('click', () => {
-      this.targetSpherical = { theta: 0, phi: 0.85, radius: 5.8 };
+      this.targetSpherical = { theta: 0, phi: 0.78, radius: 5.5 };
       sound.playPop(500);
     });
     document.getElementById('btn-vip-order').addEventListener('click', () => {
       this.spawnOrder(null, true);
-      this.showToast('👑 已接取 VIP 特护单！报酬翻 3 倍！');
+      this.showToast('👑 已接取 VIP 特护单！报酬翻 3 倍，污渍更复杂！');
     });
 
     document.getElementById('btn-next-order').addEventListener('click', () => {

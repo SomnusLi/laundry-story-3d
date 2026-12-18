@@ -1,8 +1,8 @@
 import * as THREE from 'three';
+import { STAIN_TYPES, POTIONS } from './data.js';
 
 /**
- * 3D 可洗物品与动态 UV 表面清洗系统
- * 支持：T恤(tshirt)、潮鞋(sneaker)、被套(quilt)、波斯地毯(carpet)
+ * 3D 可洗物品（v0.3.0 高精度模型 + 统一防重叠 UV + 随机污渍与药水克制系统）
  */
 export class WashableItem {
   constructor(typeId, isVip = false) {
@@ -13,10 +13,19 @@ export class WashableItem {
     this.removedHazards = 0;
     this.totalHazards = 0;
 
-    // 512x512 动态分层贴图
+    // 衣物完好度（用错药水会扣除，归零则损毁）
+    this.integrity = 100;
+    this.lastDamageTime = 0;
+
+    // 随机生成的独立污渍斑块列表
+    this.stains = [];
+    this.presentStainTypes = [];
+
+    // 512x512 多图层动态贴图
     this.texSize = 512;
     this.baseCanvas = this.createCanvas();
     this.dirtCanvas = this.createCanvas();
+    this.damageCanvas = this.createCanvas();
     this.foamCanvas = this.createCanvas();
     this.wetCanvas = this.createCanvas();
     this.polishCanvas = this.createCanvas();
@@ -24,34 +33,43 @@ export class WashableItem {
 
     this.baseCtx = this.baseCanvas.getContext('2d');
     this.dirtCtx = this.dirtCanvas.getContext('2d');
+    this.damageCtx = this.damageCanvas.getContext('2d');
     this.foamCtx = this.foamCanvas.getContext('2d');
     this.wetCtx = this.wetCanvas.getContext('2d');
     this.polishCtx = this.polishCanvas.getContext('2d');
     this.compCtx = this.compositeCanvas.getContext('2d');
 
-    // 14x14 逻辑网格统计各阶段进度（高效且避免死角）
-    this.gridRes = 14;
-    this.foamGrid = new Uint8Array(this.gridRes * this.gridRes);
+    // 程序化织物凹凸贴图（增强真实布料质感）
+    this.bumpTexture = this.createFabricBumpTexture();
+
+    // 冲洗/烘干/精修阶段统计网格（只统计物品有效区域的格子）
+    this.gridRes = 16;
+    this.validMask = new Uint8Array(this.gridRes * this.gridRes);
+    this.validCount = 0;
     this.cleanGrid = new Uint8Array(this.gridRes * this.gridRes);
     this.dryGrid = new Uint8Array(this.gridRes * this.gridRes);
     this.polishGrid = new Uint8Array(this.gridRes * this.gridRes);
 
-    // 绘制底层花纹与初始污渍
-    this.drawBasePattern();
-    this.drawInitialDirt();
-
+    // 1. 先构建高精度 3D 模型并计算统一不重叠 UV
     this.texture = new THREE.CanvasTexture(this.compositeCanvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.anisotropy = 4;
 
     this.material = new THREE.MeshStandardMaterial({
       map: this.texture,
-      roughness: 0.78,
-      metalness: 0.04,
+      bumpMap: this.bumpTexture,
+      bumpScale: typeId === 'carpet' ? 0.035 : 0.015,
+      roughness: 0.82,
+      metalness: 0.02,
     });
 
-    this.updateComposite();
     this.buildGeometry();
+
+    // 2. 绘制底层干净花纹 & 在有效表面随机生成多种独立污渍
+    this.drawBasePattern();
+    this.generateRandomStains();
+    this.renderStainsToDirtCanvas();
+    this.updateComposite();
   }
 
   createCanvas() {
@@ -62,7 +80,338 @@ export class WashableItem {
   }
 
   /**
-   * 绘制各物品崭新的底层纹理
+   * 生成细腻织物凹凸纹理，提升真实布料质感
+   */
+  createFabricBumpTexture() {
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 256;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, 256, 256);
+
+    for (let y = 0; y < 256; y += 4) {
+      for (let x = 0; x < 256; x += 4) {
+        const v = (x + y) % 8 === 0 ? 158 : 108;
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(8, 8);
+    return tex;
+  }
+
+  /**
+   * 核心防串位算法：根据物品局部世界坐标重新计算全局唯一、绝不重叠的平面 UV，
+   * 并顺便标记 validMask 网格，确保进度统计只算真实布面。
+   */
+  applyUnifiedPlanarUV(geometry, minX, maxX, minZ, maxZ, offset = [0, 0, 0]) {
+    const pos = geometry.attributes.position;
+    const uv = geometry.attributes.uv;
+    const spanX = maxX - minX;
+    const spanZ = maxZ - minZ;
+
+    for (let i = 0; i < pos.count; i++) {
+      const wx = pos.getX(i) + offset[0];
+      const wz = pos.getZ(i) + offset[2];
+      const u = THREE.MathUtils.clamp((wx - minX) / spanX, 0.02, 0.98);
+      const v = THREE.MathUtils.clamp(1 - (wz - minZ) / spanZ, 0.02, 0.98);
+      uv.setXY(i, u, v);
+
+      // 标记该 UV 格子为有效可洗表面
+      const gx = Math.min(this.gridRes - 1, Math.floor(u * this.gridRes));
+      const gy = Math.min(this.gridRes - 1, Math.floor((1 - v) * this.gridRes));
+      const idx = gy * this.gridRes + gx;
+      if (this.validMask[idx] === 0) {
+        this.validMask[idx] = 1;
+        this.validCount++;
+      }
+    }
+    uv.needsUpdate = true;
+  }
+
+  /**
+   * 构建 4 种真实感高精度 3D 模型
+   */
+  buildGeometry() {
+    if (this.typeId === 'tshirt') {
+      this.buildRealisticTShirt();
+    } else if (this.typeId === 'sneaker') {
+      this.buildRealisticSneaker();
+    } else if (this.typeId === 'quilt') {
+      this.buildRealisticQuilt();
+    } else if (this.typeId === 'carpet') {
+      this.buildRealisticCarpet();
+    }
+  }
+
+  /**
+   * 1. 一体化流线剪裁 + 自然布料褶皱的真实 3D 棉质 T 恤
+   */
+  buildRealisticTShirt() {
+    const shape = new THREE.Shape();
+    // 顺时针精细绘制真实 T 恤轮廓（单位：米，居中对称）
+    shape.moveTo(-0.46, 1.48); // 左领口
+    shape.quadraticCurveTo(0, 1.12, 0.46, 1.48); // 圆弧下凹领口
+    shape.lineTo(1.08, 1.34); // 右肩斜线
+    shape.lineTo(1.96, 0.68); // 右袖外沿
+    shape.lineTo(1.52, 0.02); // 右袖口
+    shape.quadraticCurveTo(1.22, 0.24, 1.08, 0.14); // 右腋下弧线
+    shape.lineTo(1.04, -1.52); // 右侧衣摆
+    shape.quadraticCurveTo(0, -1.62, -1.04, -1.52); // 下摆微弧
+    shape.lineTo(-1.08, 0.14); // 左侧衣摆
+    shape.quadraticCurveTo(-1.22, 0.24, -1.52, 0.02); // 左腋下弧线
+    shape.lineTo(-1.96, 0.68); // 左袖口
+    shape.lineTo(-1.08, 1.34); // 左肩斜线
+    shape.closePath();
+
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.14,
+      bevelEnabled: true,
+      bevelThickness: 0.07,
+      bevelSize: 0.06,
+      bevelSegments: 5,
+      curveSegments: 24,
+    });
+
+    // 平铺到 XZ 桌面（X 保持左右，Y->-Z 为前后，Z->Y 为厚度）
+    geo.rotateX(-Math.PI / 2);
+
+    // 施加柔和自然的布料起伏与褶皱变形
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      const wrinkle =
+        Math.sin(x * 2.6 + z * 1.4) * 0.032 +
+        Math.cos(z * 3.1 - x * 1.2) * 0.024 +
+        Math.max(0, 1 - (x * x + z * z) * 0.22) * 0.08;
+      pos.setY(i, y + wrinkle + 0.08);
+    }
+    geo.computeVertexNormals();
+
+    // 全局统一防重叠 UV（整件 T 恤 X∈[-2.1,2.1], Z∈[-1.7,1.7]）
+    this.applyUnifiedPlanarUV(geo, -2.1, 2.1, -1.7, 1.7);
+
+    const mesh = new THREE.Mesh(geo, this.material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.washable = true;
+    this.group.add(mesh);
+
+    // 贴合真实领口曲线的精致罗纹包边（不再是悬空甜甜圈）
+    const collarCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(-0.48, 0.26, -1.46),
+      new THREE.Vector3(-0.26, 0.27, -1.26),
+      new THREE.Vector3(0, 0.27, -1.18),
+      new THREE.Vector3(0.26, 0.27, -1.26),
+      new THREE.Vector3(0.48, 0.26, -1.46),
+    ]);
+    const collarGeo = new THREE.TubeGeometry(collarCurve, 24, 0.055, 10, false);
+    const collar = new THREE.Mesh(
+      collarGeo,
+      new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.85 })
+    );
+    collar.castShadow = true;
+    this.group.add(collar);
+
+    // 精致贴袋（使用同一套全局坐标 UV，绝对不串位）
+    const pocketGeo = new THREE.BoxGeometry(0.46, 0.04, 0.5);
+    this.applyUnifiedPlanarUV(pocketGeo, -2.1, 2.1, -1.7, 1.7, [0.52, 0, -0.45]);
+    const pocket = new THREE.Mesh(pocketGeo, this.material);
+    pocket.position.set(0.52, 0.3, -0.45);
+    pocket.userData.washable = true;
+    this.group.add(pocket);
+
+    // 隐患点：口袋纸巾、硬币、衣服线头
+    this.addHazard([0.52, 0.42, -0.58], 0xffffff, '口袋里的揉皱纸巾');
+    this.addHazard([0.42, 0.38, -0.32], 0xfbbf24, '遗落的 ¥15 硬币');
+    this.addHazard([-0.55, 0.34, 0.55], 0xf43f5e, '黏附的干枯菜叶');
+  }
+
+  /**
+   * 2. 流线型立体 3D 潮流运动鞋（侧面弧形鞋楦 + 波浪缓震中底 + 立体鞋舌）
+   */
+  buildRealisticSneaker() {
+    // 用 Shape 勾勒真实侧面运动鞋轮廓
+    const shoeProfile = new THREE.Shape();
+    shoeProfile.moveTo(-1.55, 0.16); // 鞋头前尖
+    shoeProfile.quadraticCurveTo(-1.35, 0.62, -0.65, 0.78); // 弧形鞋头
+    shoeProfile.lineTo(0.18, 1.32); // 斜向鞋背/鞋带区
+    shoeProfile.quadraticCurveTo(0.45, 1.24, 0.62, 0.96); // 脚踝 U 型鞋口
+    shoeProfile.quadraticCurveTo(0.95, 0.92, 1.22, 1.18); // 后跟提拉
+    shoeProfile.quadraticCurveTo(1.48, 0.82, 1.45, 0.2); // 后跟包覆
+    shoeProfile.lineTo(1.38, 0.08);
+    shoeProfile.lineTo(-1.45, 0.08);
+    shoeProfile.closePath();
+
+    const upperGeo = new THREE.ExtrudeGeometry(shoeProfile, {
+      depth: 0.92,
+      bevelEnabled: true,
+      bevelThickness: 0.16,
+      bevelSize: 0.12,
+      bevelSegments: 6,
+      curveSegments: 24,
+    });
+    // 居中并旋转为鞋头朝前(-Z)
+    upperGeo.translate(0, 0, -0.46);
+    upperGeo.rotateY(-Math.PI / 2);
+
+    // 鞋面使用统一展开 UV（映射鞋长 Z 与鞋宽+高度，保证左右侧面与顶面不重叠）
+    const pos = upperGeo.attributes.position;
+    const uv = upperGeo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // 展开：左右侧分别映射到 UV 左半与右半，绝不串位
+      const u = THREE.MathUtils.clamp((x + 0.85) / 1.7 + (y - 0.5) * 0.08, 0.03, 0.97);
+      const v = THREE.MathUtils.clamp(1 - (z + 1.75) / 3.5, 0.03, 0.97);
+      uv.setXY(i, u, v);
+      const gx = Math.min(this.gridRes - 1, Math.floor(u * this.gridRes));
+      const gy = Math.min(this.gridRes - 1, Math.floor((1 - v) * this.gridRes));
+      const idx = gy * this.gridRes + gx;
+      if (this.validMask[idx] === 0) {
+        this.validMask[idx] = 1;
+        this.validCount++;
+      }
+    }
+    uv.needsUpdate = true;
+
+    const upper = new THREE.Mesh(upperGeo, this.material);
+    upper.position.y = 0.24;
+    upper.castShadow = true;
+    upper.receiveShadow = true;
+    upper.userData.washable = true;
+    this.group.add(upper);
+
+    // 白色流线型缓震大底
+    const soleShape = new THREE.Shape();
+    soleShape.moveTo(-1.66, 0.12);
+    soleShape.quadraticCurveTo(-1.55, 0.3, -1.2, 0.28);
+    soleShape.lineTo(1.52, 0.34);
+    soleShape.quadraticCurveTo(1.64, 0.16, 1.5, 0.0);
+    soleShape.lineTo(-1.52, 0.0);
+    soleShape.closePath();
+
+    const soleGeo = new THREE.ExtrudeGeometry(soleShape, {
+      depth: 1.06,
+      bevelEnabled: true,
+      bevelThickness: 0.08,
+      bevelSize: 0.06,
+      bevelSegments: 4,
+    });
+    soleGeo.translate(0, 0, -0.53);
+    soleGeo.rotateY(-Math.PI / 2);
+    const sole = new THREE.Mesh(
+      soleGeo,
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.55 })
+    );
+    sole.position.y = 0.06;
+    sole.castShadow = true;
+    this.group.add(sole);
+
+    // 深色鞋口内衬凹槽视觉
+    const collarInner = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.42, 0.36, 0.3, 18),
+      new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 })
+    );
+    collarInner.scale.set(1.0, 1.0, 1.28);
+    collarInner.position.set(0, 1.24, 0.72);
+    this.group.add(collarInner);
+
+    // 隐患点：3 根交叉脏鞋带 + 鞋底石子
+    this.addHazard([0, 1.22, -0.45], 0xcbd5e1, '泥泞鞋带 #1', [0.76, 0.09, 0.13]);
+    this.addHazard([0, 1.38, -0.15], 0xcbd5e1, '泥泞鞋带 #2', [0.76, 0.09, 0.13]);
+    this.addHazard([0.62, 0.24, 0.35], 0x78716c, '卡在鞋底的碎石', [0.22, 0.18, 0.22]);
+  }
+
+  /**
+   * 3. 柔软鼓包的立体绗缝棉被（56x56 高细分正弦枕块高度场）
+   */
+  buildRealisticQuilt() {
+    const geo = new THREE.BoxGeometry(3.4, 0.28, 3.0, 48, 2, 42);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (y > 0) {
+        // 4x4 蓬松绗缝软枕鼓包
+        const puffX = Math.abs(Math.sin((x + 1.7) * (Math.PI / 0.85)));
+        const puffZ = Math.abs(Math.sin((z + 1.5) * (Math.PI / 0.75)));
+        const edgeFade =
+          Math.min(1, (1.7 - Math.abs(x)) * 3.5) * Math.min(1, (1.5 - Math.abs(z)) * 3.5);
+        pos.setY(i, y + Math.pow(puffX * puffZ, 0.55) * 0.26 * edgeFade);
+      }
+    }
+    geo.computeVertexNormals();
+    this.applyUnifiedPlanarUV(geo, -1.75, 1.75, -1.55, 1.55);
+
+    const mesh = new THREE.Mesh(geo, this.material);
+    mesh.position.y = 0.16;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.washable = true;
+    this.group.add(mesh);
+
+    this.addHazard([-0.85, 0.54, -0.6], 0xfb923c, '橘猫毛团');
+    this.addHazard([0.9, 0.54, 0.45], 0xfb923c, '橘猫毛团');
+    this.addHazard([0.05, 0.54, -0.05], 0xd97706, '宠物零食碎');
+  }
+
+  /**
+   * 4. 复古波斯地毯（高细分柔和微卷 + 编织流苏）
+   */
+  buildRealisticCarpet() {
+    const geo = new THREE.BoxGeometry(3.9, 0.12, 2.75, 40, 1, 28);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // 边角自然微卷 + 绒面柔和起伏
+      const cornerLift = Math.max(0, (Math.abs(x) - 1.55) * (Math.abs(z) - 1.0)) * 0.22;
+      const wave = Math.sin(x * 2.2) * Math.cos(z * 2.4) * 0.015;
+      pos.setY(i, y + cornerLift + wave);
+    }
+    geo.computeVertexNormals();
+    this.applyUnifiedPlanarUV(geo, -2.0, 2.0, -1.42, 1.42);
+
+    const mesh = new THREE.Mesh(geo, this.material);
+    mesh.position.y = 0.09;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.washable = true;
+    this.group.add(mesh);
+
+    // 两侧细腻流苏
+    const fringeMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.9 });
+    const fringeGeo = new THREE.CylinderGeometry(0.018, 0.014, 0.3, 6);
+    fringeGeo.rotateZ(Math.PI / 2);
+    for (let z = -1.28; z <= 1.3; z += 0.13) {
+      const fL = new THREE.Mesh(fringeGeo, fringeMat);
+      fL.position.set(-2.08, 0.05, z);
+      fL.rotation.y = (Math.random() - 0.5) * 0.16;
+      this.group.add(fL);
+
+      const fR = new THREE.Mesh(fringeGeo, fringeMat);
+      fR.position.set(2.08, 0.05, z);
+      fR.rotation.y = (Math.random() - 0.5) * 0.16;
+      this.group.add(fR);
+    }
+
+    this.addHazard([-1.1, 0.24, -0.55], 0x57534e, '干结泥块');
+    this.addHazard([1.15, 0.24, 0.55], 0x78350f, '枯叶碎屑');
+    this.addHazard([0.05, 0.24, 0.65], 0x57534e, '硬质石渣');
+  }
+
+  /**
+   * 绘制各物品崭新的底层精致纹理
    */
   drawBasePattern() {
     const ctx = this.baseCtx;
@@ -78,392 +427,360 @@ export class WashableItem {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
 
-      // 细微棉布织纹
+      // 柔和棉布纹理
       ctx.strokeStyle = 'rgba(15,23,42,0.035)';
       ctx.lineWidth = 1;
-      for (let i = 0; i < S; i += 8) {
+      for (let i = 0; i < S; i += 6) {
         ctx.beginPath();
         ctx.moveTo(0, i);
         ctx.lineTo(S, i);
         ctx.stroke();
       }
 
-      // 胸口装饰条纹与太阳印花
+      // 胸前复古双条纹与精致海浪太阳徽章
       ctx.fillStyle = pal.stripe;
-      ctx.fillRect(0, S * 0.42, S, 24);
+      ctx.fillRect(S * 0.22, S * 0.44, S * 0.56, 18);
       ctx.fillStyle = pal.accent;
       ctx.beginPath();
-      ctx.arc(S * 0.5, S * 0.36, 48, 0, Math.PI * 2);
+      ctx.arc(S * 0.5, S * 0.37, 38, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = pal.bg;
       ctx.beginPath();
-      ctx.arc(S * 0.5, S * 0.36, 26, 0, Math.PI * 2);
+      ctx.arc(S * 0.5, S * 0.37, 20, 0, Math.PI * 2);
       ctx.fill();
     } else if (this.typeId === 'sneaker') {
-      // 潮流运动鞋拼色网面
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, S, S);
-
-      // 透气网眼点阵
+      // 透气网眼
       ctx.fillStyle = 'rgba(148,163,184,0.22)';
-      for (let y = 10; y < S; y += 14) {
-        for (let x = 10; x < S; x += 14) {
+      for (let y = 8; y < S; y += 12) {
+        for (let x = 8; x < S; x += 12) {
           ctx.beginPath();
-          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
+          ctx.arc(x, y, 2.2, 0, Math.PI * 2);
           ctx.fill();
         }
       }
-
-      // 潮流色块拼接
-      const shoeColor = this.isVip ? '#ef4444' : '#2563eb';
-      ctx.fillStyle = shoeColor;
-      ctx.fillRect(0, S * 0.58, S, S * 0.22);
-      ctx.fillStyle = '#0f172a';
-      ctx.fillRect(0, S * 0.78, S, 18);
-
-      // 侧面亮色流线
-      ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 16;
-      ctx.beginPath();
-      ctx.moveTo(40, S * 0.45);
-      ctx.quadraticCurveTo(S * 0.5, S * 0.25, S - 40, S * 0.52);
-      ctx.stroke();
+      // 潮流撞色包边与闪电条纹
+      ctx.fillStyle = this.isVip ? '#dc2626' : '#2563eb';
+      ctx.fillRect(0, S * 0.62, S, S * 0.16);
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillRect(0, S * 0.56, S, 12);
     } else if (this.typeId === 'quilt') {
-      // 奶油白绗缝被套
       ctx.fillStyle = this.isVip ? '#fdf4ff' : '#fffbeb';
       ctx.fillRect(0, 0, S, S);
-
-      // 菱形绗缝车线
-      ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+      // 绗缝网格车线
+      ctx.strokeStyle = 'rgba(217, 119, 6, 0.25)';
       ctx.lineWidth = 3;
       ctx.setLineDash([8, 6]);
-      const step = 64;
-      for (let i = -S; i < S * 2; i += step) {
+      const step = S / 4;
+      for (let i = step; i < S; i += step) {
         ctx.beginPath();
         ctx.moveTo(i, 0);
-        ctx.lineTo(i + S, S);
+        ctx.lineTo(i, S);
         ctx.stroke();
         ctx.beginPath();
-        ctx.moveTo(i + S, 0);
-        ctx.lineTo(i, S);
+        ctx.moveTo(0, i);
+        ctx.lineTo(S, i);
         ctx.stroke();
       }
       ctx.setLineDash([]);
-
-      // 可爱小碎花点缀
+      // 碎花点缀
       ctx.fillStyle = '#fb7185';
-      for (let y = 32; y < S; y += 64) {
-        for (let x = 32; x < S; x += 64) {
+      for (let y = step / 2; y < S; y += step) {
+        for (let x = step / 2; x < S; x += step) {
           ctx.beginPath();
-          ctx.arc(x, y, 6, 0, Math.PI * 2);
+          ctx.arc(x, y, 7, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     } else if (this.typeId === 'carpet') {
-      // 华丽波斯地毯纹理
       ctx.fillStyle = '#991b1b';
       ctx.fillRect(0, 0, S, S);
-
-      // 多层民族风边框
       ctx.strokeStyle = '#fbbf24';
-      ctx.lineWidth = 22;
-      ctx.strokeRect(26, 26, S - 52, S - 52);
-
+      ctx.lineWidth = 20;
+      ctx.strokeRect(24, 24, S - 48, S - 48);
       ctx.strokeStyle = '#1e3a8a';
-      ctx.lineWidth = 26;
-      ctx.strokeRect(62, 62, S - 124, S - 124);
-
+      ctx.lineWidth = 24;
+      ctx.strokeRect(58, 58, S - 116, S - 116);
       ctx.strokeStyle = '#fef3c7';
-      ctx.lineWidth = 6;
-      ctx.strokeRect(86, 86, S - 172, S - 172);
+      ctx.lineWidth = 5;
+      ctx.strokeRect(80, 80, S - 160, S - 160);
 
-      // 中心菱形徽章
+      // 中心菱形波斯图腾
       ctx.fillStyle = '#1e3a8a';
       ctx.beginPath();
-      ctx.moveTo(S / 2, 110);
-      ctx.lineTo(S - 110, S / 2);
-      ctx.lineTo(S / 2, S - 110);
-      ctx.lineTo(110, S / 2);
+      ctx.moveTo(S / 2, 106);
+      ctx.lineTo(S - 106, S / 2);
+      ctx.lineTo(S / 2, S - 106);
+      ctx.lineTo(106, S / 2);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#f59e0b';
       ctx.beginPath();
-      ctx.moveTo(S / 2, 165);
-      ctx.lineTo(S - 165, S / 2);
-      ctx.lineTo(S / 2, S - 165);
-      ctx.lineTo(165, S / 2);
+      ctx.moveTo(S / 2, 162);
+      ctx.lineTo(S - 162, S / 2);
+      ctx.lineTo(S / 2, S - 162);
+      ctx.lineTo(162, S / 2);
       ctx.closePath();
       ctx.fill();
 
       ctx.fillStyle = '#fef3c7';
       ctx.beginPath();
-      ctx.arc(S / 2, S / 2, 42, 0, Math.PI * 2);
+      ctx.arc(S / 2, S / 2, 38, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   /**
-   * 绘制初始脏污层（泥浆、油渍、咖啡渍）
+   * 在物品有效表面随机生成 2~3 类、共 5~6 块独立污渍斑块
    */
-  drawInitialDirt() {
+  generateRandomStains() {
+    const allKeys = Object.keys(STAIN_TYPES);
+    // 随机打乱并选出 2~3 种污渍类型
+    const shuffled = allKeys.sort(() => Math.random() - 0.5);
+    const typeCount = this.isVip ? 3 : 2 + (Math.random() > 0.5 ? 1 : 0);
+    this.presentStainTypes = shuffled.slice(0, typeCount);
+
+    // 针对不同物品设定安全的有效污渍落点 UV 范围（避免落到 T 恤挖空区）
+    const getSafePoint = () => {
+      if (this.typeId === 'tshirt') {
+        // 躯干中心或两袖区域
+        const zone = Math.random();
+        if (zone < 0.72) {
+          return {
+            u: 0.30 + Math.random() * 0.40,
+            v: 0.16 + Math.random() * 0.62,
+          };
+        }
+        return {
+          u: zone < 0.86 ? 0.16 + Math.random() * 0.12 : 0.72 + Math.random() * 0.12,
+          v: 0.56 + Math.random() * 0.18,
+        };
+      }
+      return {
+        u: 0.18 + Math.random() * 0.64,
+        v: 0.18 + Math.random() * 0.64,
+      };
+    };
+
+    const stainCount = this.isVip ? 6 : 5;
+    for (let i = 0; i < stainCount; i++) {
+      const typeId = this.presentStainTypes[i % this.presentStainTypes.length];
+      let pt = getSafePoint();
+      // 尽量让不同污渍斑块互相错开，方便玩家识别与选药
+      for (let tries = 0; tries < 12; tries++) {
+        const tooClose = this.stains.some(
+          (s) => Math.hypot(s.u - pt.u, s.v - pt.v) < 0.19
+        );
+        if (!tooClose) break;
+        pt = getSafePoint();
+      }
+
+      const radiusNorm = 0.085 + Math.random() * 0.032;
+      // 预先生成不规则多瓣子圆，让污渍看起来真实自然
+      const subBlobs = [];
+      for (let b = 0; b < 6; b++) {
+        subBlobs.push({
+          ox: (Math.random() - 0.5) * radiusNorm * 1.15,
+          oy: (Math.random() - 0.5) * radiusNorm * 1.15,
+          rScale: 0.45 + Math.random() * 0.55,
+        });
+      }
+
+      this.stains.push({
+        id: i,
+        typeId,
+        u: pt.u,
+        v: pt.v,
+        radiusNorm,
+        treated: 0, // 0 ~ 1
+        subBlobs,
+      });
+    }
+  }
+
+  /**
+   * 将随机生成的污渍斑块绘制到 dirtCanvas
+   */
+  renderStainsToDirtCanvas() {
     const ctx = this.dirtCtx;
     const S = this.texSize;
     ctx.clearRect(0, 0, S, S);
 
-    // 基础泛黄/灰尘罩层
-    ctx.fillStyle =
-      this.typeId === 'carpet'
-        ? 'rgba(74, 52, 34, 0.88)'
-        : this.typeId === 'sneaker'
-        ? 'rgba(101, 75, 48, 0.72)'
-        : 'rgba(120, 96, 68, 0.56)';
+    // 轻微的整体灰尘感
+    ctx.fillStyle = 'rgba(120, 108, 92, 0.18)';
     ctx.fillRect(0, 0, S, S);
 
-    // 随机厚重污渍斑块
-    const blobCount = this.typeId === 'carpet' ? 95 : 65;
-    for (let i = 0; i < blobCount; i++) {
-      const x = Math.random() * S;
-      const y = Math.random() * S;
-      const r = 18 + Math.random() * 54;
-      const grad = ctx.createRadialGradient(x, y, r * 0.15, x, y, r);
-      const tone =
-        i % 3 === 0
-          ? 'rgba(67, 40, 24, 0.85)' // 泥巴
-          : i % 3 === 1
-          ? 'rgba(113, 63, 18, 0.72)' // 咖啡/油渍
-          : 'rgba(82, 82, 91, 0.65)'; // 灰垢
-      grad.addColorStop(0, tone);
-      grad.addColorStop(1, 'rgba(67, 40, 24, 0)');
+    for (const s of this.stains) {
+      const def = STAIN_TYPES[s.typeId];
+      const cx = s.u * S;
+      const cy = (1 - s.v) * S;
+      const baseR = s.radiusNorm * S;
+
+      // 绘制不规则污渍核心与溅射边缘
+      s.subBlobs.forEach((b) => {
+        const bx = cx + b.ox * S;
+        const by = cy - b.oy * S;
+        const br = baseR * b.rScale;
+        const grad = ctx.createRadialGradient(bx, by, br * 0.15, bx, by, br);
+        grad.addColorStop(0, def.rgbaCore);
+        grad.addColorStop(0.6, def.rgbaMid);
+        grad.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bx, by, br, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // 污渍外圈淡淡的色标虚线提示（美观且直观，方便分辨污渍类型）
+      ctx.save();
+      ctx.strokeStyle = def.colorHex;
+      ctx.globalAlpha = 0.42;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 5]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, baseR * 0.92, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  /**
+   * 检测某个 UV 坐标下命中的污渍斑块
+   */
+  getStainAtUV(u, v) {
+    let best = null;
+    let bestDist = Infinity;
+    for (const s of this.stains) {
+      const dist = Math.hypot(s.u - u, s.v - v);
+      if (dist <= s.radiusNorm * 1.18 && dist < bestDist) {
+        best = s;
+        bestDist = dist;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * 步骤 1 专用：使用指定药水涂抹 (u, v)
+   * 返回：{ status: 'match' | 'wrong' | 'empty', stain, progress, integrity }
+   */
+  applyPotionAtUV(u, v, potionId, brushRadiusPx = 42) {
+    const S = this.texSize;
+    const cx = u * S;
+    const cy = (1 - v) * S;
+    const potion = POTIONS.find((p) => p.id === potionId);
+    const stain = this.getStainAtUV(u, v);
+
+    if (!stain) {
+      // 涂在无污渍区域：仅起少量白泡，不扣完好度
+      this.drawFoamDab(cx, cy, brushRadiusPx * 0.55, 'rgba(255,255,255,0.45)');
+      this.updateComposite();
+      return {
+        status: 'empty',
+        stain: null,
+        progress: this.getStepProgress(1),
+        integrity: this.integrity,
+      };
+    }
+
+    // 校验药水是否与污渍一一对应
+    if (potion.targetStain === stain.typeId) {
+      // 匹配正确！分解污渍并起对应色调细腻泡沫
+      stain.treated = Math.min(1, stain.treated + 0.14);
+      this.drawFoamDab(cx, cy, brushRadiusPx * 0.85, potion.foamColor);
+      // 轻微淡化该处污渍表示正在溶解
+      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.55, 0.25);
+      this.updateComposite();
+      return {
+        status: 'match',
+        stain,
+        progress: this.getStepProgress(1),
+        integrity: this.integrity,
+      };
+    }
+
+    // 药水用错！产生化学腐蚀褪色伤痕并扣除完好度
+    const now = performance.now();
+    if (now - this.lastDamageTime > 260) {
+      this.lastDamageTime = now;
+      this.integrity = Math.max(0, this.integrity - 8);
+      this.drawChemicalBurn(cx, cy, brushRadiusPx * 0.72);
+      this.updateComposite();
+    }
+    return {
+      status: 'wrong',
+      stain,
+      progress: this.getStepProgress(1),
+      integrity: this.integrity,
+    };
+  }
+
+  drawFoamDab(cx, cy, r, color) {
+    const ctx = this.foamCtx;
+    for (let i = 0; i < 4; i++) {
+      const ox = cx + (Math.random() - 0.5) * r * 0.8;
+      const oy = cy + (Math.random() - 0.5) * r * 0.8;
+      const br = r * (0.4 + Math.random() * 0.45);
+      const grad = ctx.createRadialGradient(ox, oy, br * 0.15, ox, oy, br);
+      grad.addColorStop(0, color);
+      grad.addColorStop(0.7, 'rgba(255,255,255,0.65)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.arc(ox, oy, br, 0, Math.PI * 2);
       ctx.fill();
     }
   }
 
   /**
-   * 合成最终渲染贴图
+   * 在损毁层绘制用错药水导致的化学褪色/焦痕
    */
-  updateComposite() {
-    const ctx = this.compCtx;
-    const S = this.texSize;
-    ctx.clearRect(0, 0, S, S);
-    ctx.drawImage(this.baseCanvas, 0, 0);
-    ctx.drawImage(this.dirtCanvas, 0, 0);
-    ctx.drawImage(this.wetCanvas, 0, 0);
-    ctx.drawImage(this.foamCanvas, 0, 0);
-    ctx.drawImage(this.polishCanvas, 0, 0);
-    this.texture.needsUpdate = true;
+  drawChemicalBurn(cx, cy, r) {
+    const ctx = this.damageCtx;
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+    grad.addColorStop(0, 'rgba(30, 27, 24, 0.75)');
+    grad.addColorStop(0.55, 'rgba(180, 83, 9, 0.45)');
+    grad.addColorStop(1, 'rgba(254, 202, 202, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   /**
-   * 构建 4 种风格鲜明的 3D 物品模型与可点击隐患物
+   * 步骤 2~4：冲刷、烘干、精修涂抹（绝不串位）
    */
-  buildGeometry() {
-    const makeWashMesh = (geo, pos = [0, 0, 0], rot = [0, 0, 0]) => {
-      const mesh = new THREE.Mesh(geo, this.material);
-      mesh.position.set(...pos);
-      mesh.rotation.set(...rot);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      mesh.userData.washable = true;
-      this.group.add(mesh);
-      return mesh;
-    };
-
-    if (this.typeId === 'tshirt') {
-      // 躯干
-      makeWashMesh(new THREE.BoxGeometry(2.3, 0.28, 2.9), [0, 0.18, 0.1]);
-      // 左袖
-      makeWashMesh(new THREE.BoxGeometry(1.05, 0.24, 0.95), [-1.45, 0.16, -0.75], [0, 0.35, 0]);
-      // 右袖
-      makeWashMesh(new THREE.BoxGeometry(1.05, 0.24, 0.95), [1.45, 0.16, -0.75], [0, -0.35, 0]);
-      // 领口环
-      const collarMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.8 });
-      const collar = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.08, 10, 24), collarMat);
-      collar.rotation.x = Math.PI / 2;
-      collar.position.set(0, 0.32, -1.28);
-      this.group.add(collar);
-      // 胸口口袋
-      makeWashMesh(new THREE.BoxGeometry(0.55, 0.08, 0.6), [0.58, 0.34, -0.42]);
-
-      // 隐患点：口袋纸巾、硬币、线头
-      this.addHazard([0.58, 0.45, -0.55], 0xffffff, '揉皱的纸巾');
-      this.addHazard([0.45, 0.42, -0.25], 0xfbbf24, '遗落的 ¥10 硬币');
-      this.addHazard([-0.6, 0.36, 0.6], 0xf43f5e, '黏附的零食碎');
-    } else if (this.typeId === 'sneaker') {
-      // 厚实白色橡胶鞋底
-      const soleMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.6 });
-      const sole = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.34, 3.05), soleMat);
-      sole.position.set(0, 0.2, 0);
-      sole.castShadow = true;
-      sole.userData.washable = true;
-      this.group.add(sole);
-
-      // 鞋身主体
-      makeWashMesh(new THREE.BoxGeometry(1.22, 0.85, 2.35), [0, 0.72, 0.18]);
-      // 圆润鞋头
-      const toeGeo = new THREE.SphereGeometry(0.62, 16, 12);
-      toeGeo.scale(1.0, 0.62, 1.15);
-      makeWashMesh(toeGeo, [0, 0.62, -1.02]);
-      // 鞋舌
-      makeWashMesh(new THREE.BoxGeometry(0.86, 0.65, 0.22), [0, 1.15, -0.32], [-0.35, 0, 0]);
-      // 鞋口内衬
-      const innerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.9 });
-      const inner = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.2, 0.95), innerMat);
-      inner.position.set(0, 1.1, 0.75);
-      this.group.add(inner);
-
-      // 隐患点：3 根脏鞋带 + 卡住的石子
-      this.addHazard([0, 1.18, -0.68], 0x94a3b8, '泥泞鞋带 #1', [0.85, 0.1, 0.14]);
-      this.addHazard([0, 1.24, -0.45], 0x94a3b8, '泥泞鞋带 #2', [0.85, 0.1, 0.14]);
-      this.addHazard([0.65, 0.32, 0.4], 0x78716c, '卡在鞋底的石子', [0.24, 0.2, 0.24]);
-    } else if (this.typeId === 'quilt') {
-      // 3x3 蓬松绗缝软块拼接
-      const blockGeo = new THREE.BoxGeometry(1.12, 0.42, 1.05);
-      for (let gx = -1; gx <= 1; gx++) {
-        for (let gz = -1; gz <= 1; gz++) {
-          makeWashMesh(blockGeo, [gx * 1.06, 0.24 + ((gx + gz) % 2 === 0 ? 0.03 : 0), gz * 0.98]);
-        }
-      }
-      // 隐患点：宠物毛团
-      this.addHazard([-0.9, 0.52, -0.6], 0xfb923c, '橘猫毛团');
-      this.addHazard([0.85, 0.52, 0.4], 0xfb923c, '橘猫毛团');
-      this.addHazard([0.05, 0.52, -0.1], 0xd97706, '干结零食碎');
-    } else if (this.typeId === 'carpet') {
-      // 厚实大尺寸波斯地毯
-      makeWashMesh(new THREE.BoxGeometry(3.8, 0.16, 2.7), [0, 0.1, 0]);
-      // 两侧精致金色流苏
-      const fringeMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.9 });
-      const fringeGeo = new THREE.BoxGeometry(0.28, 0.05, 0.06);
-      for (let i = -1.2; i <= 1.25; i += 0.18) {
-        const fL = new THREE.Mesh(fringeGeo, fringeMat);
-        fL.position.set(-2.04, 0.05, i);
-        this.group.add(fL);
-        const fR = new THREE.Mesh(fringeGeo, fringeMat);
-        fR.position.set(2.04, 0.05, i);
-        this.group.add(fR);
-      }
-      // 隐患点：4 块陈年泥块/杂物
-      this.addHazard([-1.1, 0.26, -0.6], 0x57534e, '干结泥块');
-      this.addHazard([1.2, 0.26, 0.5], 0x78350f, '陈年枯叶');
-      this.addHazard([0.1, 0.26, 0.7], 0x57534e, '硬质碎屑');
-      this.addHazard([-0.3, 0.26, -0.7], 0x78350f, '宠物毛结');
-    }
-  }
-
-  /**
-   * 在 3D 物品表面添加发光可点击的隐患物
-   */
-  addHazard(pos, color, label, size = [0.26, 0.22, 0.26]) {
-    const holder = new THREE.Group();
-    holder.position.set(...pos);
-
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(...size),
-      new THREE.MeshStandardMaterial({
-        color,
-        emissive: 0xef4444,
-        emissiveIntensity: 0.45,
-        roughness: 0.5,
-      })
-    );
-    mesh.castShadow = true;
-    mesh.userData.isHazard = true;
-    mesh.userData.hazardGroup = holder;
-    mesh.userData.hazardLabel = label;
-
-    // 红色高亮提示光环
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.22, 0.3, 20),
-      new THREE.MeshBasicMaterial({
-        color: 0xf43f5e,
-        side: THREE.DoubleSide,
-        transparent: true,
-        opacity: 0.85,
-      })
-    );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.14;
-    ring.userData.isHazard = true;
-    ring.userData.hazardGroup = holder;
-    ring.userData.hazardLabel = label;
-
-    holder.add(mesh);
-    holder.add(ring);
-    holder.userData.ring = ring;
-    this.group.add(holder);
-    this.hazards.push(holder);
-    this.totalHazards++;
-  }
-
-  /**
-   * 移除指定隐患物
-   */
-  removeHazard(hazardGroup) {
-    const idx = this.hazards.indexOf(hazardGroup);
-    if (idx === -1) return false;
-    this.hazards.splice(idx, 1);
-    this.group.remove(hazardGroup);
-    this.removedHazards++;
-    return true;
-  }
-
-  /**
-   * 在指定 UV 坐标执行当前步骤的涂抹/清洗工具
-   * @param {number} u 0~1
-   * @param {number} v 0~1
-   * @param {number} step 1:泡沫, 2:冲刷, 3:烘干, 4:精修
-   * @param {number} brushRadiusPx 画笔像素半径
-   * @returns {number} 当前步骤完成进度 (0~100)
-   */
-  applyToolAtUV(u, v, step, brushRadiusPx = 48) {
+  applyToolAtUV(u, v, step, brushRadiusPx = 46) {
     const S = this.texSize;
     const cx = u * S;
     const cy = (1 - v) * S;
 
-    if (step === 1) {
-      // 喷涂白色去渍泡沫
-      const ctx = this.foamCtx;
-      for (let i = 0; i < 4; i++) {
-        const ox = cx + (Math.random() - 0.5) * brushRadiusPx * 0.9;
-        const oy = cy + (Math.random() - 0.5) * brushRadiusPx * 0.9;
-        const r = brushRadiusPx * (0.45 + Math.random() * 0.45);
-        const grad = ctx.createRadialGradient(ox, oy, r * 0.2, ox, oy, r);
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-        grad.addColorStop(0.7, 'rgba(224, 242, 254, 0.72)');
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(ox, oy, r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      this.markGrid(this.foamGrid, u, 1 - v, brushRadiusPx / S);
-    } else if (step === 2) {
-      // 高压冲刷：擦除污渍与泡沫，留下微湿水光
-      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 1.15);
-      this.eraseCircle(this.foamCtx, cx, cy, brushRadiusPx * 1.25);
+    if (step === 2) {
+      // 高压冲刷：彻底清除污渍与泡沫，留下湿润水光
+      this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 1.05, 1.0);
+      this.eraseCircle(this.foamCtx, cx, cy, brushRadiusPx * 1.15, 1.0);
 
       const wctx = this.wetCtx;
       const grad = wctx.createRadialGradient(cx, cy, 4, cx, cy, brushRadiusPx);
-      grad.addColorStop(0, 'rgba(56, 189, 248, 0.30)');
+      grad.addColorStop(0, 'rgba(56, 189, 248, 0.28)');
       grad.addColorStop(1, 'rgba(56, 189, 248, 0)');
       wctx.fillStyle = grad;
       wctx.beginPath();
       wctx.arc(cx, cy, brushRadiusPx, 0, Math.PI * 2);
       wctx.fill();
 
-      this.material.roughness = 0.35;
-      this.markGrid(this.cleanGrid, u, 1 - v, (brushRadiusPx * 1.15) / S);
+      this.material.roughness = 0.36;
+      this.markGrid(this.cleanGrid, u, 1 - v, brushRadiusPx / S);
     } else if (step === 3) {
-      // 暖风烘干：清除水渍层
-      this.eraseCircle(this.wetCtx, cx, cy, brushRadiusPx * 1.3);
-      this.markGrid(this.dryGrid, u, 1 - v, (brushRadiusPx * 1.2) / S);
+      // 暖风烘干：清除水光层
+      this.eraseCircle(this.wetCtx, cx, cy, brushRadiusPx * 1.2, 1.0);
+      this.markGrid(this.dryGrid, u, 1 - v, (brushRadiusPx * 1.1) / S);
       const pct = this.getGridProgress(this.dryGrid);
-      this.material.roughness = 0.35 + (pct / 100) * 0.45;
+      this.material.roughness = 0.36 + (pct / 100) * 0.46;
     } else if (step === 4) {
-      // 精修增香：淡金星光微光
+      // 精修增香：淡金护膜微光
       const pctx = this.polishCtx;
       const grad = pctx.createRadialGradient(cx, cy, 2, cx, cy, brushRadiusPx);
       grad.addColorStop(0, 'rgba(254, 249, 195, 0.22)');
@@ -472,18 +789,18 @@ export class WashableItem {
       pctx.beginPath();
       pctx.arc(cx, cy, brushRadiusPx, 0, Math.PI * 2);
       pctx.fill();
-      this.markGrid(this.polishGrid, u, 1 - v, (brushRadiusPx * 1.3) / S);
+      this.markGrid(this.polishGrid, u, 1 - v, (brushRadiusPx * 1.2) / S);
     }
 
     this.updateComposite();
     return this.getStepProgress(step);
   }
 
-  eraseCircle(ctx, x, y, r) {
+  eraseCircle(ctx, x, y, r, alpha = 1.0) {
     ctx.save();
     ctx.globalCompositeOperation = 'destination-out';
     const grad = ctx.createRadialGradient(x, y, r * 0.35, x, y, r);
-    grad.addColorStop(0, 'rgba(0,0,0,1)');
+    grad.addColorStop(0, `rgba(0,0,0,${alpha})`);
     grad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = grad;
     ctx.beginPath();
@@ -496,7 +813,7 @@ export class WashableItem {
     const N = this.gridRes;
     const gx = u * N;
     const gy = v * N;
-    const rCells = Math.max(1.3, radiusNorm * N * 1.25);
+    const rCells = Math.max(1.2, radiusNorm * N * 1.15);
     const minX = Math.max(0, Math.floor(gx - rCells));
     const maxX = Math.min(N - 1, Math.ceil(gx + rCells));
     const minY = Math.max(0, Math.floor(gy - rCells));
@@ -515,9 +832,11 @@ export class WashableItem {
 
   getGridProgress(grid) {
     let filled = 0;
-    for (let i = 0; i < grid.length; i++) filled += grid[i];
-    // 达到 78% 覆盖即映射为 100%，手感极其友好无死角
-    const raw = filled / grid.length;
+    const total = Math.max(1, this.validCount);
+    for (let i = 0; i < grid.length; i++) {
+      if (this.validMask[i] && grid[i]) filled++;
+    }
+    const raw = filled / total;
     return Math.min(100, Math.round((raw / 0.78) * 100));
   }
 
@@ -527,16 +846,17 @@ export class WashableItem {
         ? 100
         : Math.round((this.removedHazards / this.totalHazards) * 100);
     }
-    if (step === 1) return this.getGridProgress(this.foamGrid);
+    if (step === 1) {
+      if (this.stains.length === 0) return 100;
+      const sum = this.stains.reduce((acc, s) => acc + s.treated, 0);
+      return Math.min(100, Math.round((sum / this.stains.length / 0.9) * 100));
+    }
     if (step === 2) return this.getGridProgress(this.cleanGrid);
     if (step === 3) return this.getGridProgress(this.dryGrid);
     if (step === 4) return this.getGridProgress(this.polishGrid);
     return 100;
   }
 
-  /**
-   * 步骤完成时自动清理残留边角，保证完美视觉呈现
-   */
   finalizeStepVisual(step) {
     const S = this.texSize;
     if (step === 2) {
@@ -544,16 +864,75 @@ export class WashableItem {
       this.foamCtx.clearRect(0, 0, S, S);
     } else if (step === 3) {
       this.wetCtx.clearRect(0, 0, S, S);
-      this.material.roughness = 0.78;
+      this.material.roughness = 0.82;
     } else if (step === 4) {
       this.polishCtx.clearRect(0, 0, S, S);
     }
     this.updateComposite();
   }
 
-  /**
-   * 更新隐患物呼吸脉冲动画
-   */
+  updateComposite() {
+    const ctx = this.compCtx;
+    const S = this.texSize;
+    ctx.clearRect(0, 0, S, S);
+    ctx.drawImage(this.baseCanvas, 0, 0);
+    ctx.drawImage(this.dirtCanvas, 0, 0);
+    ctx.drawImage(this.damageCanvas, 0, 0);
+    ctx.drawImage(this.wetCanvas, 0, 0);
+    ctx.drawImage(this.foamCanvas, 0, 0);
+    ctx.drawImage(this.polishCanvas, 0, 0);
+    this.texture.needsUpdate = true;
+  }
+
+  addHazard(pos, color, label, size = [0.24, 0.2, 0.24]) {
+    const holder = new THREE.Group();
+    holder.position.set(...pos);
+
+    const mesh = new THREE.Mesh(
+      new THREE.BoxGeometry(...size),
+      new THREE.MeshStandardMaterial({
+        color,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.45,
+        roughness: 0.5,
+      })
+    );
+    mesh.castShadow = true;
+    mesh.userData.isHazard = true;
+    mesh.userData.hazardGroup = holder;
+    mesh.userData.hazardLabel = label;
+
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.2, 0.28, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xf43f5e,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.13;
+    ring.userData.isHazard = true;
+    ring.userData.hazardGroup = holder;
+    ring.userData.hazardLabel = label;
+
+    holder.add(mesh, ring);
+    holder.userData.ring = ring;
+    this.group.add(holder);
+    this.hazards.push(holder);
+    this.totalHazards++;
+  }
+
+  removeHazard(hazardGroup) {
+    const idx = this.hazards.indexOf(hazardGroup);
+    if (idx === -1) return false;
+    this.hazards.splice(idx, 1);
+    this.group.remove(hazardGroup);
+    this.removedHazards++;
+    return true;
+  }
+
   updateAnimation(time) {
     this.hazards.forEach((h, idx) => {
       const s = 1 + Math.sin(time * 5 + idx) * 0.14;
@@ -565,6 +944,7 @@ export class WashableItem {
 
   dispose() {
     this.texture.dispose();
+    this.bumpTexture.dispose();
     this.material.dispose();
   }
 }

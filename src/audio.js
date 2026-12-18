@@ -141,6 +141,29 @@ class SoundEngine {
       osc.stop(start + 0.26);
     });
   }
+
+  /**
+   * 播放用错药水腐蚀警告音
+   */
+  playErrorBuzz() {
+    const now = performance.now();
+    if (now - this.lastBrushTime < 180) return;
+    this.lastBrushTime = now;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(165, ctx.currentTime);
+    osc.frequency.linearRampToValueAtTime(110, ctx.currentTime + 0.16);
+    gain.gain.setValueAtTime(0.16, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.18);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.19);
+  }
 }
 
 export const sound = new SoundEngine();
