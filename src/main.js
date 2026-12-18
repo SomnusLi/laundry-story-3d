@@ -40,7 +40,7 @@ class HandWashGame {
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
     // 轨道镜头参数
@@ -103,7 +103,8 @@ class HandWashGame {
       this.spawnOrder('tshirt', false);
     });
 
-    this.clock = new THREE.Clock();
+    this.lastFrameTime = performance.now();
+    this.startTime = this.lastFrameTime;
     this.animate();
   }
 
@@ -1028,8 +1029,10 @@ class HandWashGame {
 
   animate() {
     requestAnimationFrame(() => this.animate());
-    const dt = Math.min(this.clock.getDelta(), 0.05);
-    const elapsed = this.clock.elapsedTime;
+    const now = performance.now();
+    const dt = Math.min((now - this.lastFrameTime) / 1000, 0.05);
+    this.lastFrameTime = now;
+    const elapsed = (now - this.startTime) / 1000;
 
     this.camSpherical.theta += (this.targetSpherical.theta - this.camSpherical.theta) * 0.12;
     this.camSpherical.phi += (this.targetSpherical.phi - this.camSpherical.phi) * 0.12;

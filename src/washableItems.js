@@ -701,7 +701,7 @@ export class WashableItem {
     if (!stain) {
       this.drawFoamDab(cx, cy, brushRadiusPx * 0.55, 'rgba(255,255,255,0.45)');
       this.updateComposite();
-      return { status: 'empty', stain: null, progress: this.getStepProgress(1), integrity: this.integrity };
+      return { status: 'empty', stain: null, integrity: this.integrity };
     }
 
     if (potion.targetStain === stain.typeId) {

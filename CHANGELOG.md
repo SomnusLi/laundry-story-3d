@@ -2,6 +2,12 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 规范记录所有重要变更。
 
+## [0.7.1] - 2026-12-18
+
+### 修复 (Fixed)
+- **修复药水涂抹空白区抛出 `TypeError: this.getStepProgress is not a function` 异常**：清理 `applyPotionAtUV()` 中残留的旧步骤进度调用。
+- **消除控制台 Three.js 弃用警告**：将 `THREE.Clock` 替换为 `performance.now()` 计时，将 `PCFSoftShadowMap` 替换为 `THREE.PCFShadowMap`。
+
 ## [0.7.0] - 2026-12-18
 
 ### 重大变更 (Changed)
