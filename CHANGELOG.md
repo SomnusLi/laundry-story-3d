@@ -2,6 +2,11 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 规范记录所有重要变更。
 
+## [0.5.1] - 2026-12-18
+
+### 变更 (Changed)
+- **统一根目录 `index.html` 为直接可双击游玩的主文件**：将开发期 HTML 模板移至 `src/dev.html`，构建脚本现直接将完整离线单文件输出至根目录 `index.html`，移除多余的 `play.html`。
+
 ## [0.5.0] - 2026-12-18
 
 ### 新增 (Added)

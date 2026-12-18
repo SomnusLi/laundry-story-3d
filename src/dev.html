@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>洗衣物语 3D - 手工洗护工坊</title>
+</head>
+<body>
+  <div id="app">
+    <!-- 3D 渲染画布容器 -->
+    <div id="canvas-container"></div>
+
+    <!-- 用错药水红闪警告层 -->
+    <div id="damage-flash"></div>
+
+    <!-- 漂浮提示文字层 -->
+    <div id="floating-texts"></div>
+
+    <!-- 顶部 HUD 栏 -->
+    <header class="top-hud">
+      <div class="brand-stats">
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.5</span></div>
+        <div class="stat-pill">
+          <span class="stat-icon">💰</span>
+          <div>
+            <div class="stat-value" id="money-display">¥50</div>
+            <div class="stat-sub">当前资金</div>
+          </div>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-icon">⭐</span>
+          <div>
+            <div class="stat-value" id="rep-display">0</div>
+            <div class="stat-sub">手艺口碑</div>
+          </div>
+        </div>
+        <div class="stat-pill">
+          <span class="stat-icon">🧺</span>
+          <div>
+            <div class="stat-value" id="orders-display">0 件</div>
+            <div class="stat-sub">累计洗净</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <button class="icon-btn event-trigger-btn" id="btn-trigger-event" title="触发随机事件">🎲 突发事件</button>
+        <button class="icon-btn" id="btn-catalog" title="洗洗图鉴">📖 洗洗图鉴</button>
+        <button class="icon-btn" id="btn-sound" title="开关音效">🔊 音效开</button>
+      </div>
+    </header>
+
+    <!-- 顶部固定 5 步工序进度条 -->
+    <div class="stepper-bar">
+      <div class="step-item active" data-step="0">
+        <div class="step-circle">1</div>
+        <div class="step-label">检 · 预处理</div>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" data-step="1">
+        <div class="step-circle">2</div>
+        <div class="step-label">去 · 选药去渍</div>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" data-step="2">
+        <div class="step-circle">3</div>
+        <div class="step-label">洗 · 旋刷冲刷</div>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" data-step="3">
+        <div class="step-circle">4</div>
+        <div class="step-label">干 · 暖风烘干</div>
+      </div>
+      <div class="step-line"></div>
+      <div class="step-item" data-step="4">
+        <div class="step-circle">5</div>
+        <div class="step-label">整 · 精修交付</div>
+      </div>
+    </div>
+
+    <!-- 左上角新手引导 + 当前生效 Buff 栏 -->
+    <aside class="quest-stack">
+      <div class="quest-banner" id="quest-banner">
+        <div class="quest-tag">手洗指南</div>
+        <div class="quest-text" id="quest-text">点击 3D 物品上红色发光的隐患点完成预处理！</div>
+      </div>
+      <div class="buff-bar" id="buff-bar"></div>
+    </aside>
+
+    <!-- 左下角当前订单信息卡 -->
+    <div class="order-card">
+      <div class="order-header">
+        <span class="order-badge" id="order-badge">常规洗护单</span>
+        <span class="order-title" id="order-title">👕 纯棉印花 T 恤</span>
+      </div>
+      <div class="order-desc" id="order-desc">顾客留言：聚餐弄脏了好几处，千万别用错药水把衣服烧坏了！</div>
+
+      <!-- 本件检测到的随机污渍标签 -->
+      <div class="stain-tags-wrap">
+        <span class="stain-tags-label">检出污渍：</span>
+        <div class="stain-tags" id="stain-tags"></div>
+      </div>
+
+      <!-- 衣物完好度条 -->
+      <div class="progress-wrap">
+        <div class="progress-label">
+          <span>❤️ 衣物完好度（用错药水会损毁）</span>
+          <span id="integrity-pct">100%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill integrity-fill" id="integrity-fill" style="width: 100%"></div>
+        </div>
+      </div>
+
+      <!-- 当前步骤进度条 -->
+      <div class="progress-wrap">
+        <div class="progress-label">
+          <span id="step-action-name">清理隐患点</span>
+          <span id="step-progress-pct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="step-progress-fill" style="width: 0%"></div>
+        </div>
+      </div>
+
+      <div class="control-hints">
+        <span>🖱️ 左键按住：局部清洗</span>
+        <span>🖱️ 右键拖动：360°旋转</span>
+      </div>
+      <div class="quick-rotate">
+        <button class="mini-btn" id="btn-flip-item">🔄 翻转背面</button>
+        <button class="mini-btn" id="btn-reset-cam">🎯 重置视角</button>
+        <button class="mini-btn accent" id="btn-vip-order">👑 挑战 VIP 特护单 (3倍报酬)</button>
+      </div>
+    </div>
+
+    <!-- 底部工具栏 + 步骤 2 专属药水选择器 -->
+    <div class="tool-dock">
+      <!-- 鼠标瞄准污渍实时提示 -->
+      <div class="aim-pill" id="aim-pill" style="display:none;">当前瞄准：🍳 顽固油渍</div>
+
+      <!-- 4 瓶药水选择器（仅步骤 2 显示） -->
+      <div class="potion-bar" id="potion-bar" style="display:none;"></div>
+
+      <div class="active-tool-card">
+        <div class="tool-emoji" id="tool-emoji">🧤</div>
+        <div>
+          <div class="tool-name" id="tool-name">检视手套</div>
+          <div class="tool-tip" id="tool-tip">点击发光的红色隐患点（口袋杂物/鞋带/碎屑）</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右侧手洗品类与工具升级面板 -->
+    <aside class="right-panel">
+      <div class="panel-header-title">🧺 接单品类 & 手洗工具</div>
+      <div class="panel-content" id="panel-content"></div>
+    </aside>
+
+    <!-- 结算 / 损毁弹窗 -->
+    <div class="modal-backdrop" id="result-modal" style="display:none;">
+      <div class="result-card">
+        <div class="result-grade" id="res-grade">S</div>
+        <h2 id="res-title">清洗完成！焕然一新</h2>
+        <p class="res-subtitle" id="res-subtitle">顾客非常满意，给出了五星好评！</p>
+        <div class="res-stats">
+          <div class="res-row"><span>基础洗护费</span><span id="res-base">+¥40</span></div>
+          <div class="res-row"><span>完好度评级小费</span><span id="res-tip">+¥14</span></div>
+          <div class="res-row" id="res-bonus-row" style="display:none;"><span>口袋失物彩蛋</span><span id="res-bonus">+¥15</span></div>
+          <div class="res-row total" id="res-total-row"><span>本单总计</span><span id="res-total">+¥54</span></div>
+        </div>
+        <button class="primary-btn" id="btn-next-order">接取下一单 ✨</button>
+      </div>
+    </div>
+
+    <!-- 随机事件抉择弹窗 -->
+    <div class="modal-backdrop" id="event-modal" style="display:none;">
+      <div class="event-card">
+        <div class="event-tag" id="event-tag">突发事件</div>
+        <div class="event-emoji" id="event-emoji">🌧️</div>
+        <h2 id="event-title">突降暴雨 · 上班族急单潮</h2>
+        <p class="event-desc" id="event-desc">外面下起倾盆大雨……</p>
+        <div class="event-choices" id="event-choices"></div>
+      </div>
+    </div>
+
+    <!-- 洗洗图鉴弹窗 -->
+    <div class="modal-backdrop" id="catalog-modal" style="display:none;">
+      <div class="catalog-card">
+        <div class="catalog-header">
+          <h2>📖 洗洗物语图鉴</h2>
+          <button class="close-btn" id="btn-close-catalog">✕</button>
+        </div>
+        <div class="catalog-grid" id="catalog-grid"></div>
+      </div>
+    </div>
+
+    <!-- Toast 轻提示 -->
+    <div id="toast-container"></div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
