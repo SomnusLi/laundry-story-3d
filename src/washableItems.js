@@ -493,52 +493,67 @@ export class WashableItem {
   }
 
   /**
-   * 从真实模型顶面采样点中随机生成 5~6 块多类型污渍，确保 100% 落在可视模型表面
+   * 严格零重叠随机污渍生成：
+   * 同时校验 UV 安全间距（含溅射边缘）与 3D 空间距离，确保不同污渍清晰分离、互不误伤
    */
   generateRandomStains() {
     const allKeys = Object.keys(STAIN_TYPES).sort(() => Math.random() - 0.5);
     const typeCount = this.isVip ? 3 : 2 + (Math.random() > 0.5 ? 1 : 0);
-    this.presentStainTypes = allKeys.slice(0, typeCount);
+    const plannedTypes = allKeys.slice(0, typeCount);
 
-    const stainCount = this.isVip ? 6 : 5;
+    const targetCount = this.isVip ? 6 : 5;
     const pool = this.surfaceSamples.length > 0 ? this.surfaceSamples : [];
+    const placedTypes = new Set();
 
-    for (let i = 0; i < stainCount; i++) {
-      const typeId = this.presentStainTypes[i % this.presentStainTypes.length];
-      let chosen = { u: 0.25 + Math.random() * 0.5, v: 0.25 + Math.random() * 0.5 };
+    for (let i = 0; i < targetCount; i++) {
+      const typeId = plannedTypes[i % plannedTypes.length];
+      const radiusNorm = 0.068 + Math.random() * 0.022;
+      let chosen = null;
 
       if (pool.length > 0) {
-        for (let tries = 0; tries < 25; tries++) {
+        // 最多尝试 90 次寻找严格不重叠的有效表面落点
+        for (let tries = 0; tries < 90; tries++) {
           const cand = pool[Math.floor(Math.random() * pool.length)];
-          const tooClose = this.stains.some((s) => Math.hypot(s.u - cand.u, s.v - cand.v) < 0.16);
-          if (!tooClose) {
+          const overlaps = this.stains.some((s) => {
+            const minUvDist = (s.radiusNorm + radiusNorm) * 1.55;
+            const uvTooClose = Math.hypot(s.u - cand.u, s.v - cand.v) < minUvDist;
+            const posTooClose =
+              s.worldPos && cand.pos ? s.worldPos.distanceTo(cand.pos) < 0.72 : false;
+            return uvTooClose || posTooClose;
+          });
+          if (!overlaps) {
             chosen = cand;
             break;
           }
-          chosen = cand;
         }
       }
 
-      const radiusNorm = 0.078 + Math.random() * 0.03;
+      // 若空间已满宁缺毋滥，绝不强行重叠覆盖已有污渍
+      if (!chosen) continue;
+
       const subBlobs = [];
-      for (let b = 0; b < 6; b++) {
+      for (let b = 0; b < 5; b++) {
         subBlobs.push({
-          ox: (Math.random() - 0.5) * radiusNorm * 1.15,
-          oy: (Math.random() - 0.5) * radiusNorm * 1.15,
-          rScale: 0.45 + Math.random() * 0.55,
+          ox: (Math.random() - 0.5) * radiusNorm * 0.75,
+          oy: (Math.random() - 0.5) * radiusNorm * 0.75,
+          rScale: 0.48 + Math.random() * 0.42,
         });
       }
 
       this.stains.push({
-        id: i,
+        id: this.stains.length,
         typeId,
         u: chosen.u,
         v: chosen.v,
+        worldPos: chosen.pos ? chosen.pos.clone() : null,
         radiusNorm,
         treated: 0,
         subBlobs,
       });
+      placedTypes.add(typeId);
     }
+
+    this.presentStainTypes = Array.from(placedTypes);
   }
 
   renderStainsToDirtCanvas() {
@@ -669,7 +684,7 @@ export class WashableItem {
     let bestDist = Infinity;
     for (const s of this.stains) {
       const dist = Math.hypot(s.u - u, s.v - v);
-      if (dist <= s.radiusNorm * 1.25 && dist < bestDist) {
+      if (dist <= s.radiusNorm * 1.05 && dist < bestDist) {
         best = s;
         bestDist = dist;
       }
