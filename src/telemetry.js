@@ -14,13 +14,14 @@ const PROVIDER_CONFIG = {
   },
 };
 
-const GAME_VERSION = '0.7.1';
+const GAME_VERSION = '0.7.2';
 const MAX_LOG_ENTRIES = 180;
 const REPORT_COOLDOWN_MS = 10 * 60 * 1000; // 全局限制：每 10 分钟最多自动上报 1 次
 const ATTACH_THRESHOLD_CHARS = 4500;
 const MAX_EMAILJS_TEXT_CHARS = 18000;
 const STORAGE_PENDING_KEY = 'laundry_story_pending_errors_v1';
 const STORAGE_LAST_SENT_KEY = 'laundry_story_last_report_ts_v1';
+const STORAGE_VERSION_KEY = 'laundry_story_telemetry_ver_v1';
 
 class TelemetryService {
   constructor() {
@@ -216,6 +217,16 @@ class TelemetryService {
 
   loadPersistedQueue() {
     try {
+      const savedVer = localStorage.getItem(STORAGE_VERSION_KEY);
+      if (savedVer && savedVer !== GAME_VERSION) {
+        // 版本号已更新：自动丢弃旧版本积压的历史报错，避免误报到新版本
+        localStorage.removeItem(STORAGE_PENDING_KEY);
+        localStorage.setItem(STORAGE_VERSION_KEY, GAME_VERSION);
+        this.pendingErrors = [];
+        return;
+      }
+      localStorage.setItem(STORAGE_VERSION_KEY, GAME_VERSION);
+
       const ts = Number(localStorage.getItem(STORAGE_LAST_SENT_KEY) || 0);
       if (Number.isFinite(ts) && ts > 0) this.lastReportSentAt = ts;
       const raw = localStorage.getItem(STORAGE_PENDING_KEY);
