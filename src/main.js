@@ -35,9 +35,9 @@ class HandWashGame {
     this.scene.background = new THREE.Color(0xe6f2fa);
 
     this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-    this.renderer = new THREE.WebGLRenderer({ antialias: true });
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
@@ -47,17 +47,19 @@ class HandWashGame {
     this.camSpherical = { theta: 0, phi: 0.78, radius: 5.5 };
     this.targetSpherical = { theta: 0, phi: 0.78, radius: 5.5 };
 
-    // 交互状态
+    // 交互状态（将高频 pointermove 射线检测合并至每帧最多一次，彻底消除卡顿）
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
+    this.pointerDirty = false;
     this.isLeftDown = false;
     this.isRightDown = false;
     this.lastPointer = { x: 0, y: 0 };
     this.lastWrongToastTime = 0;
 
-    // 3D 粒子池
+    // 3D 粒子池 + 静态共享材质缓存（零每帧材质分配，消除 GC 抖动）
     this.particles = [];
     this.particleGeo = new THREE.SphereGeometry(0.055, 6, 6);
+    this.particleMatCache = new Map();
 
     // 3D 表面贴合刷头指示环
     this.brushCursor = new THREE.Mesh(
@@ -225,12 +227,23 @@ class HandWashGame {
     telemetry.log(`派发新订单: ${this.currentItemDef.name} (VIP=${isVip})`, 'RUN');
   }
 
+  getParticleMaterial(colorHex) {
+    if (!this.particleMatCache.has(colorHex)) {
+      this.particleMatCache.set(
+        colorHex,
+        new THREE.MeshBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.9,
+        })
+      );
+    }
+    return this.particleMatCache.get(colorHex);
+  }
+
   spawnParticles(pos, colorHex, count = 3) {
-    const mat = new THREE.MeshBasicMaterial({
-      color: colorHex,
-      transparent: true,
-      opacity: 0.9,
-    });
+    if (this.particles.length > 48) return;
+    const mat = this.getParticleMaterial(colorHex);
     for (let i = 0; i < count; i++) {
       const p = new THREE.Mesh(this.particleGeo, mat);
       p.position.copy(pos);
@@ -241,7 +254,7 @@ class HandWashGame {
           1.1 + Math.random() * 1.7,
           (Math.random() - 0.5) * 2.1
         ),
-        life: 0.4 + Math.random() * 0.22,
+        life: 0.38 + Math.random() * 0.2,
       };
       this.scene.add(p);
       this.particles.push(p);
@@ -833,10 +846,8 @@ class HandWashGame {
           Math.min(1.42, this.targetSpherical.phi - dy * 0.007)
         );
       } else {
-        this.updateBrushCursorAndAim();
-        if (this.isLeftDown) {
-          this.handleWorkbenchPointer(false);
-        }
+        // 仅标记脏位，由 animate() 每帧统一执行一次射线检测，彻底避免高刷新率鼠标导致的卡顿
+        this.pointerDirty = true;
       }
     });
 
@@ -1006,6 +1017,15 @@ class HandWashGame {
     this.camera.lookAt(this.camTarget);
 
     if (this.currentItem) {
+      // 每帧最多执行一次射线更新与涂抹，彻底解决高面数 3D 模型上的卡顿
+      if (this.pointerDirty || this.isLeftDown) {
+        this.pointerDirty = false;
+        this.updateBrushCursorAndAim();
+        if (this.isLeftDown) {
+          this.handleWorkbenchPointer(false);
+        }
+      }
+      this.currentItem.flushTexture();
       this.currentItem.updateAnimation(elapsed);
     }
 

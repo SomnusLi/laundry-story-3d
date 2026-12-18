@@ -66,12 +66,19 @@ export class WashableItem {
       side: THREE.DoubleSide,
     });
 
-    // 1. 装配真实开源 3D 模型（或高精度波斯地毯）并采样表面点
+    // 脏标记：避免高频 pointermove 重复合成上传 512x512 贴图造成卡顿
+    this._textureDirty = false;
+
+    // 1. 装配模型（T 恤采用平铺写实薄布，运动鞋/抱枕采用开源 .glb，地毯采用微卷流苏）
     if (this.gltfScene) {
       this.setupExternalGLTFModel(this.gltfScene);
     } else {
       this.texture.flipY = true;
-      this.buildRealisticCarpet();
+      if (this.typeId === 'tshirt') {
+        this.buildFlatRealisticTShirt();
+      } else {
+        this.buildRealisticCarpet();
+      }
     }
 
     // 2. 绘制底层干净纹理、在真实表面生成随机污渍与随机残留物
@@ -79,7 +86,7 @@ export class WashableItem {
     this.generateRandomStains();
     this.renderStainsToDirtCanvas();
     this.spawnRandomResidues();
-    this.updateComposite();
+    this.updateComposite(true);
   }
 
   createCanvas() {
@@ -218,6 +225,78 @@ export class WashableItem {
   }
 
   /**
+   * 平面感写实平铺 T 恤（超薄柔软平铺剪裁 + 自然微褶皱 + 100% 不重叠平面 UV）
+   */
+  buildFlatRealisticTShirt() {
+    const shape = new THREE.Shape();
+    // 顺时针勾勒自然平铺在桌面的真实短袖 T 恤轮廓
+    shape.moveTo(-0.48, 1.56); // 左领肩交界
+    shape.quadraticCurveTo(0, 1.24, 0.48, 1.56); // 自然前圆领弧度
+    shape.lineTo(1.12, 1.4); // 右肩斜线
+    shape.lineTo(2.05, 0.72); // 右袖外沿
+    shape.quadraticCurveTo(2.08, 0.66, 2.02, 0.6); // 右袖角圆润过渡
+    shape.lineTo(1.56, -0.02); // 右袖口
+    shape.quadraticCurveTo(1.22, 0.22, 1.12, 0.14); // 右腋下自然折角
+    shape.lineTo(1.1, -1.58); // 右衣侧
+    shape.quadraticCurveTo(0, -1.66, -1.1, -1.58); // 下摆微弧
+    shape.lineTo(-1.12, 0.14); // 左衣侧
+    shape.quadraticCurveTo(-1.22, 0.22, -1.56, -0.02); // 左腋下
+    shape.lineTo(-2.02, 0.6); // 左袖口
+    shape.quadraticCurveTo(-2.08, 0.66, -2.05, 0.72);
+    shape.lineTo(-1.12, 1.4); // 左肩斜线
+    shape.closePath();
+
+    // 极薄平铺厚度（仅 0.035m + 柔和圆角倒边），彻底告别硬立体感
+    const geo = new THREE.ExtrudeGeometry(shape, {
+      depth: 0.035,
+      bevelEnabled: true,
+      bevelThickness: 0.018,
+      bevelSize: 0.02,
+      bevelSegments: 3,
+      curveSegments: 28,
+    });
+    geo.rotateX(-Math.PI / 2);
+
+    const pos = geo.attributes.position;
+    const uv = geo.attributes.uv;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      // 极细腻平铺棉布微起伏（自然柔顺，绝不鼓包）
+      const gentleFold =
+        Math.sin(x * 3.2 + z * 1.6) * 0.014 +
+        Math.cos(z * 2.8 - x * 1.4) * 0.01;
+      pos.setY(i, y + gentleFold + 0.055);
+
+      const u = THREE.MathUtils.clamp((x + 2.15) / 4.3, 0.02, 0.98);
+      const v = THREE.MathUtils.clamp(1 - (z + 1.72) / 3.44, 0.02, 0.98);
+      uv.setXY(i, u, v);
+
+      const gx = Math.min(this.gridRes - 1, Math.floor(u * this.gridRes));
+      const gy = Math.min(this.gridRes - 1, Math.floor((1 - v) * this.gridRes));
+      const idx = gy * this.gridRes + gx;
+      if (this.validMask[idx] === 0) {
+        this.validMask[idx] = 1;
+        this.validCount++;
+      }
+    }
+    geo.computeVertexNormals();
+    uv.needsUpdate = true;
+
+    const mesh = new THREE.Mesh(geo, this.material);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.userData.washable = true;
+    this.group.add(mesh);
+
+    // 用外部射线采集平铺 T 恤正面可见采样点
+    this.group.updateMatrixWorld(true);
+    const bounds = new THREE.Box3().setFromObject(mesh);
+    this.sampleOuterVisibleSurface(mesh, bounds);
+  }
+
+  /**
    * 复古波斯地毯（高细分柔和微卷 + 两侧自然编织流苏）
    */
   buildRealisticCarpet() {
@@ -296,28 +375,52 @@ export class WashableItem {
 
     if (this.typeId === 'tshirt') {
       const palettes = [
-        { bg: '#f8fafc', stripe: '#38bdf8' },
-        { bg: '#fff7ed', stripe: '#fb923c' },
-        { bg: '#f0fdf4', stripe: '#34d399' },
+        { bg: '#f8fafc', collar: '#e2e8f0', printMain: '#0ea5e9', printSub: '#f59e0b' },
+        { bg: '#fffbf5', collar: '#fed7aa', printMain: '#f97316', printSub: '#0284c7' },
+        { bg: '#f3fdf7', collar: '#bbf7d0', printMain: '#10b981', printSub: '#6366f1' },
       ];
       const pal = palettes[Math.floor(Math.random() * palettes.length)];
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      // 柔和针织细纹
-      ctx.strokeStyle = 'rgba(15,23,42,0.04)';
+
+      // 细腻棉布平纹质感
+      ctx.strokeStyle = 'rgba(15,23,42,0.032)';
       ctx.lineWidth = 1;
-      for (let i = 0; i < S; i += 6) {
+      for (let i = 0; i < S; i += 5) {
         ctx.beginPath();
         ctx.moveTo(0, i);
         ctx.lineTo(S, i);
         ctx.stroke();
       }
-      ctx.fillStyle = pal.stripe;
-      ctx.globalAlpha = 0.18;
-      for (let y = 0; y < S; y += 48) {
-        ctx.fillRect(0, y, S, 10);
-      }
-      ctx.globalAlpha = 1;
+
+      // 领口罗纹包边与内侧小领标（极大提升平铺写实度）
+      ctx.strokeStyle = pal.collar;
+      ctx.lineWidth = 16;
+      ctx.beginPath();
+      ctx.arc(S * 0.5, S * 0.04, S * 0.115, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.stroke();
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(S * 0.475, S * 0.135, S * 0.05, 10);
+
+      // 袖口与下摆双车线细节
+      ctx.strokeStyle = 'rgba(100,116,139,0.28)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(S * 0.24, S * 0.91);
+      ctx.lineTo(S * 0.76, S * 0.91);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // 胸口精致复古日落印花
+      ctx.fillStyle = pal.printSub;
+      ctx.beginPath();
+      ctx.arc(S * 0.5, S * 0.37, 46, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = pal.printMain;
+      ctx.fillRect(S * 0.35, S * 0.41, S * 0.3, 12);
+      ctx.fillRect(S * 0.38, S * 0.45, S * 0.24, 8);
+      ctx.fillRect(S * 0.42, S * 0.485, S * 0.16, 6);
     } else if (this.typeId === 'sneaker') {
       ctx.fillStyle = '#f8fafc';
       ctx.fillRect(0, 0, S, S);
@@ -750,7 +853,15 @@ export class WashableItem {
     this.updateComposite();
   }
 
-  updateComposite() {
+  /**
+   * 标记贴图已脏；immediate=true 时立即合成，否则由主循环每帧统一上传一次，彻底消除涂抹卡顿
+   */
+  updateComposite(immediate = false) {
+    if (!immediate) {
+      this._textureDirty = true;
+      return;
+    }
+    this._textureDirty = false;
     const ctx = this.compCtx;
     const S = this.texSize;
     ctx.clearRect(0, 0, S, S);
@@ -761,6 +872,15 @@ export class WashableItem {
     ctx.drawImage(this.foamCanvas, 0, 0);
     ctx.drawImage(this.polishCanvas, 0, 0);
     this.texture.needsUpdate = true;
+  }
+
+  /**
+   * 供主渲染循环每帧调用一次，按需刷新 GPU 纹理
+   */
+  flushTexture() {
+    if (this._textureDirty) {
+      this.updateComposite(true);
+    }
   }
 
   updateAnimation(time) {
