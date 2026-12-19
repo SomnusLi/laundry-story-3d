@@ -1,6 +1,6 @@
 import './style.css';
 import * as THREE from 'three';
-import { TOOLS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS } from './data.js';
+import { TOOLS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS, WEATHERS } from './data.js';
 import { WashableItem } from './washableItems.js';
 import { loadEmbeddedModel, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
@@ -28,6 +28,21 @@ class HandWashGame {
       perfectNotified: false,
       activeBuffs: [],
       lastEventId: null,
+      // 按天循环与每日统计
+      day: 1,
+      dayOrderDone: 0,
+      dayOrderQuota: 3,
+      dayGross: 0,
+      daySCount: 0,
+      dayRuined: 0,
+      currentWeather: WEATHERS[0],
+      nextWeather: WEATHERS[2],
+      // 单件安全洗护倒计时
+      orderTimeLimit: 55,
+      orderTimeLeft: 55,
+      overtimeWearAccum: 0,
+      warnedLowTime: false,
+      warnedOvertime: false,
     };
 
     // Three.js 渲染初始化
@@ -238,6 +253,15 @@ class HandWashGame {
     this.state.orderFinished = false;
     this.state.perfectNotified = false;
 
+    // 初始化单件安全洗护倒计时
+    this.state.orderTimeLimit = this.currentItemDef.timeLimit || 60;
+    this.state.orderTimeLeft = this.state.orderTimeLimit;
+    this.state.overtimeWearAccum = 0;
+    this.state.warnedLowTime = false;
+    this.state.warnedOvertime = false;
+    this.updateTimerUI();
+    this.updateHUD();
+
     this.targetSpherical = {
       theta: typeId === 'sneaker' ? 0.65 : 0,
       phi: typeId === 'sneaker' ? 1.0 : 0.76,
@@ -434,8 +458,14 @@ class HandWashGame {
       return;
     }
 
-    // 3. 高压水枪 / 恒温吹风 / 蒸汽精修：随时自由操作与回退补洗
-    const res = this.currentItem.applyFreeToolAtUV(washHit.uv.x, washHit.uv.y, toolId, brushRadius);
+    // 3. 高压水枪 / 恒温吹风 / 蒸汽精修：随时自由操作与回退补洗（晴天烘干加成）
+    const weatherDryBonus = toolId === 'dryer' ? (this.state.currentWeather.dryBonus || 0) : 0;
+    const res = this.currentItem.applyFreeToolAtUV(
+      washHit.uv.x,
+      washHit.uv.y,
+      toolId,
+      brushRadius + weatherDryBonus
+    );
     const noiseType = toolId === 'water' ? 'water' : toolId === 'dryer' ? 'dry' : 'polish';
     const pColor = toolId === 'water' ? 0x38bdf8 : toolId === 'dryer' ? 0xfde047 : 0xfbbf24;
     sound.playNoiseBurst(noiseType);
@@ -504,9 +534,11 @@ class HandWashGame {
     }
   }
 
-  failOrderRuined() {
+  failOrderRuined(reason = 'chemical') {
     this.state.orderFinished = true;
     this.brushCursor.visible = false;
+    this.state.dayOrderDone++;
+    this.state.dayRuined++;
     const penalty = this.currentItemDef.penalty;
     this.state.money = Math.max(0, this.state.money - penalty);
     this.state.reputation = Math.max(0, this.state.reputation - 5);
@@ -517,14 +549,22 @@ class HandWashGame {
     const gradeEl = document.getElementById('res-grade');
     gradeEl.textContent = '毁';
     gradeEl.className = 'result-grade fail';
-    document.getElementById('res-title').textContent = `${this.currentItemDef.name} 已被化学损毁！`;
-    document.getElementById('res-subtitle').textContent = '多次使用错误去污剂导致面料严重腐蚀褪色，需赔偿顾客损失。';
+    document.getElementById('res-title').textContent =
+      reason === 'overtime'
+        ? `${this.currentItemDef.name} 因洗护超时已磨损报废！`
+        : `${this.currentItemDef.name} 已被化学损毁！`;
+    document.getElementById('res-subtitle').textContent =
+      reason === 'overtime'
+        ? '浸泡与搓洗时间过长导致面料严重起球/开胶变形，需赔偿顾客损失。'
+        : '多次使用错误去污剂导致面料严重腐蚀褪色，需赔偿顾客损失。';
     document.getElementById('res-base').textContent = '¥0';
     document.getElementById('res-tip').textContent = '¥0';
     document.getElementById('res-bonus-row').style.display = 'none';
     const totalRow = document.getElementById('res-total-row');
     totalRow.className = 'res-row total fail';
     document.getElementById('res-total').textContent = `-¥${penalty} (赔款)`;
+    document.getElementById('btn-next-order').textContent =
+      this.state.dayOrderDone >= this.state.dayOrderQuota ? '🌙 结束今日营业查看日报' : '接取下一单 ✨';
     document.getElementById('result-modal').style.display = 'flex';
   }
 
@@ -539,11 +579,11 @@ class HandWashGame {
     this.state.orderFinished = true;
     this.brushCursor.visible = false;
     this.state.completedOrders++;
+    this.state.dayOrderDone++;
     this.state.catalogStats[this.currentItemDef.id] =
       (this.state.catalogStats[this.currentItemDef.id] || 0) + 1;
 
     const integrity = this.currentItem.integrity;
-    // 综合质量分：完好度 + 净度 + 干燥度 + 精修度
     const qualityScore = Math.round(
       integrity * 0.35 + q.cleanPct * 0.35 + q.dryPct * 0.2 + q.polishPct * 0.1
     );
@@ -553,14 +593,20 @@ class HandWashGame {
         : qualityScore >= 82
         ? 'A'
         : 'B';
-    const tipRate = grade === 'S' ? 0.38 : grade === 'A' ? 0.18 : 0.05;
+    if (grade === 'S') this.state.daySCount++;
+
+    // 安全期内利落洗完（剩余 >= 35%）额外拿 +15% 极速手艺小费
+    const isFastFinish = this.state.orderTimeLeft / this.state.orderTimeLimit >= 0.35;
+    const tipRate = (grade === 'S' ? 0.38 : grade === 'A' ? 0.18 : 0.05) + (isFastFinish ? 0.15 : 0);
 
     const soapMult = 1 + this.state.toolLevels.premium_soap * 0.3;
+    const weatherMult = this.state.currentWeather.rewardMult || 1.0;
     const buffStats = this.consumeOrderBuffs(grade);
 
     const base = Math.round(
       (this.state.isVipOrder ? this.currentItemDef.vipReward : this.currentItemDef.baseReward) *
         soapMult *
+        weatherMult *
         buffStats.rewardMult *
         Math.max(0.65, qualityScore / 100)
     );
@@ -569,6 +615,7 @@ class HandWashGame {
     const total = base + tip + bonus;
 
     this.state.money += total;
+    this.state.dayGross += total;
     this.state.reputation += (grade === 'S' ? 8 : grade === 'A' ? 4 : 2) + buffStats.extraRep;
 
     sound.playCash();
@@ -582,7 +629,7 @@ class HandWashGame {
     document.getElementById('res-title').textContent = `${this.currentItemDef.name} · 已打包交付！`;
     document.getElementById('res-subtitle').textContent =
       buffStats.extraNote ||
-      `净度 ${q.cleanPct}% · 干燥 ${q.dryPct}% · 精修 ${q.polishPct}% · 完好度 ${integrity}%`;
+      `净度 ${q.cleanPct}% · 干燥 ${q.dryPct}% · 完好度 ${integrity}%${isFastFinish ? ' · ⚡极速手艺 +15%小费！' : ''}`;
     document.getElementById('res-base').textContent = `+¥${base}`;
     document.getElementById('res-tip').textContent = `+¥${tip}`;
     const bonusRow = document.getElementById('res-bonus-row');
@@ -597,6 +644,8 @@ class HandWashGame {
     const totalRow = document.getElementById('res-total-row');
     totalRow.className = 'res-row total';
     document.getElementById('res-total').textContent = `+¥${total}`;
+    document.getElementById('btn-next-order').textContent =
+      this.state.dayOrderDone >= this.state.dayOrderQuota ? '🌙 结束今日营业查看日报' : '接取下一单 ✨';
     document.getElementById('result-modal').style.display = 'flex';
   }
 
@@ -616,6 +665,82 @@ class HandWashGame {
     document.getElementById('money-display').textContent = `¥${Math.floor(this.state.money).toLocaleString()}`;
     document.getElementById('rep-display').textContent = this.state.reputation;
     document.getElementById('orders-display').textContent = `${this.state.completedOrders} 件`;
+
+    const currentIdx = Math.min(this.state.dayOrderQuota, this.state.dayOrderDone + (this.state.orderFinished ? 0 : 1));
+    document.getElementById('day-display').textContent = `第 ${this.state.day} 天 · ${currentIdx}/${this.state.dayOrderQuota} 件`;
+    document.getElementById('weather-icon').textContent = this.state.currentWeather.emoji;
+    document.getElementById('weather-display').textContent = this.state.currentWeather.name;
+  }
+
+  updateTimerUI() {
+    const left = Math.max(0, this.state.orderTimeLeft);
+    const ratio = Math.max(0, Math.min(1, left / Math.max(1, this.state.orderTimeLimit)));
+    const labelEl = document.getElementById('timer-label');
+    const dispEl = document.getElementById('timer-display');
+    const fillEl = document.getElementById('timer-fill');
+
+    if (left <= 0) {
+      labelEl.textContent = '⚠️ 过度洗护磨损中！';
+      dispEl.textContent = '已超时';
+      fillEl.style.width = '100%';
+      fillEl.className = 'progress-fill timer-fill overtime';
+    } else if (left <= 15) {
+      labelEl.textContent = '⏱️ 即将超时（请尽快交付）';
+      dispEl.textContent = `${Math.ceil(left)}s`;
+      fillEl.style.width = `${ratio * 100}%`;
+      fillEl.className = 'progress-fill timer-fill warn';
+    } else {
+      labelEl.textContent = '⏱️ 安全洗护时长';
+      dispEl.textContent = `${Math.ceil(left)}s`;
+      fillEl.style.width = `${ratio * 100}%`;
+      fillEl.className = 'progress-fill timer-fill';
+    }
+  }
+
+  isAnyModalOpen() {
+    const ids = ['result-modal', 'event-modal', 'catalog-modal', 'settings-modal', 'day-summary-modal'];
+    return ids.some((id) => {
+      const el = document.getElementById(id);
+      return el && el.style.display !== 'none';
+    });
+  }
+
+  /**
+   * 弹出每日打烊营业日报并扣除少量水电费
+   */
+  openDaySummary() {
+    const upkeep = 15 + (this.state.day - 1) * 5;
+    this.state.money = Math.max(0, this.state.money - upkeep);
+    const net = this.state.dayGross - upkeep;
+    this.updateHUD();
+    this.renderPanel();
+
+    document.getElementById('day-sum-title').textContent = `第 ${this.state.day} 天 · 打烊营业日报`;
+    document.getElementById('day-sum-orders').textContent = `${this.state.dayOrderQuota} 件（S 级 ${this.state.daySCount} 件${this.state.dayRuined > 0 ? `，损毁 ${this.state.dayRuined} 件` : ''}）`;
+    document.getElementById('day-sum-gross').textContent = `+¥${this.state.dayGross}`;
+    document.getElementById('day-sum-cost').textContent = `-¥${upkeep}`;
+    document.getElementById('day-sum-net').textContent = `${net >= 0 ? '+' : ''}¥${net}`;
+
+    const nw = this.state.nextWeather;
+    document.getElementById('day-next-weather').textContent = `${nw.emoji} ${nw.name} · ${nw.desc}`;
+    document.getElementById('btn-start-next-day').textContent = `☀️ 开启第 ${this.state.day + 1} 天营业`;
+    document.getElementById('day-summary-modal').style.display = 'flex';
+    sound.playStepDone();
+  }
+
+  startNextDay() {
+    document.getElementById('day-summary-modal').style.display = 'none';
+    this.state.day += 1;
+    this.state.dayOrderDone = 0;
+    this.state.dayOrderQuota = Math.min(5, 3 + Math.floor(this.state.day / 2));
+    this.state.dayGross = 0;
+    this.state.daySCount = 0;
+    this.state.dayRuined = 0;
+    this.state.currentWeather = this.state.nextWeather;
+    this.state.nextWeather = WEATHERS[Math.floor(Math.random() * WEATHERS.length)];
+
+    this.showToast(`☀️ 第 ${this.state.day} 天开业！今日共 ${this.state.dayOrderQuota} 件待洗（${this.state.currentWeather.emoji}${this.state.currentWeather.name}）`);
+    this.spawnOrder(null, false);
   }
 
   renderPanel() {
@@ -921,10 +1046,22 @@ class HandWashGame {
 
     document.getElementById('btn-next-order').addEventListener('click', () => {
       document.getElementById('result-modal').style.display = 'none';
-      this.spawnOrder(null, false);
-      if (this.state.completedOrders === 1 || Math.random() < 0.65) {
+      if (this.state.dayOrderDone >= this.state.dayOrderQuota) {
+        this.openDaySummary();
+        return;
+      }
+      // 当天压轴最后一件（第 2 天起）50% 概率刷出高价 VIP 单
+      const isLastOfDay = this.state.dayOrderDone === this.state.dayOrderQuota - 1;
+      const autoVip = this.state.day >= 2 && isLastOfDay && Math.random() < 0.5;
+      this.spawnOrder(null, autoVip);
+      if (autoVip) {
+        this.showToast('👑 今日压轴大单：VIP 特护单来袭（3倍报酬）！');
+      } else if (this.state.completedOrders === 1 || Math.random() < 0.55) {
         setTimeout(() => this.triggerRandomEvent(), 320);
       }
+    });
+    document.getElementById('btn-start-next-day').addEventListener('click', () => {
+      this.startNextDay();
     });
     document.getElementById('btn-trigger-event').addEventListener('click', () => {
       this.triggerRandomEvent();
@@ -1047,6 +1184,33 @@ class HandWashGame {
     this.camera.lookAt(this.camTarget);
 
     if (this.currentItem) {
+      // 单件安全洗护倒计时（弹窗打开时自动暂停，超时后每 2 秒触发过度洗护磨损 -6% 完好度）
+      if (!this.state.orderFinished && !this.isAnyModalOpen()) {
+        this.state.orderTimeLeft = Math.max(0, this.state.orderTimeLeft - dt);
+        if (this.state.orderTimeLeft <= 15 && !this.state.warnedLowTime) {
+          this.state.warnedLowTime = true;
+          this.showToast('⏱️ 洗护时间即将耗尽！洗太久会磨损面料，请抓紧收尾！');
+        }
+        if (this.state.orderTimeLeft <= 0) {
+          if (!this.state.warnedOvertime) {
+            this.state.warnedOvertime = true;
+            this.showToast('⚠️ 已超出安全洗护时长！面料正在持续磨损，请立刻打包交付！');
+          }
+          this.state.overtimeWearAccum += dt;
+          if (this.state.overtimeWearAccum >= 2.0) {
+            this.state.overtimeWearAccum = 0;
+            this.currentItem.integrity = Math.max(0, this.currentItem.integrity - 6);
+            this.updateIntegrityUI(this.currentItem.integrity);
+            this.triggerDamageFlash();
+            sound.playErrorBuzz();
+            if (this.currentItem.integrity <= 0) {
+              this.failOrderRuined('overtime');
+            }
+          }
+        }
+        this.updateTimerUI();
+      }
+
       if (this.pointerDirty || this.isLeftDown) {
         this.pointerDirty = false;
         this.updateBrushCursorAndAim();

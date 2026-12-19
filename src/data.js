@@ -149,8 +149,9 @@ export const ITEM_TYPES = [
     baseReward: 40,
     vipReward: 120,
     penalty: 25,
+    timeLimit: 55,
     desc: '一体化自然剪裁棉质 T 恤，注意掏口袋并按污渍选对药水。',
-    customerNote: '“聚餐弄脏了好几处，千万别用错药水把衣服烧坏了！”',
+    customerNote: '“聚餐弄脏了好几处，千万别用错药水或洗太久把衣服搓坏了！”',
     hazardBonus: 15,
     catalogLore: '经典棉质圆领 T 恤，最考验洗护工对不同污渍药水的分辨力。',
   },
@@ -162,8 +163,9 @@ export const ITEM_TYPES = [
     baseReward: 95,
     vipReward: 285,
     penalty: 60,
+    timeLimit: 65,
     desc: '写实 3D 潮流运动鞋！清理异物与残留，精准去污还原鞋面。',
-    customerNote: '“刚从户外徒步回来，这双鞋面材质娇贵，药水一定别用错！”',
+    customerNote: '“刚从户外徒步回来，这双鞋面娇贵，泡太久容易开胶！”',
     hazardBonus: 25,
     catalogLore: 'Shopify 开源写实 3D 运动鞋模型，360° 旋转刷洗极其治愈。',
   },
@@ -175,8 +177,9 @@ export const ITEM_TYPES = [
     baseReward: 175,
     vipReward: 525,
     penalty: 100,
+    timeLimit: 70,
     desc: '写实 3D 丝绒大软垫抱枕！清理隐藏毛团与杂物后精细去渍。',
-    customerNote: '“客厅最贵的丝绒大软垫被弄脏了，千万别用错药水！”',
+    customerNote: '“客厅最贵的丝绒大软垫被弄脏了，千万别洗超时起球了！”',
     hazardBonus: 35,
     catalogLore: 'Khronos 开源写实丝绒软垫模型，立体褶皱与去渍反馈极具质感。',
   },
@@ -188,10 +191,49 @@ export const ITEM_TYPES = [
     baseReward: 340,
     vipReward: 1020,
     penalty: 180,
+    timeLimit: 80,
     desc: '终极解压神器！分解厚重顽渍后高压冲刷，重现华丽波斯花纹。',
-    customerNote: '“祖传复古地毯沾满各种陈年污渍，用错药剂可是会掉色的！”',
+    customerNote: '“祖传复古地毯沾满陈年污渍，浸泡太久可是会掉色脱绒的！”',
     hazardBonus: 65,
     catalogLore: '细腻编织流苏与民族风花纹，高压冲刷露底的一刻成就感爆棚。',
+  },
+];
+
+/**
+ * 每日天气配置（影响今日氛围与轻度经营加成）
+ */
+export const WEATHERS = [
+  {
+    id: 'sunny',
+    emoji: '☀️',
+    name: '晴朗微风',
+    desc: '阳光正好，空气干爽，今日洗护手感顺滑（烘干效率 +20%）',
+    dryBonus: 12,
+    rewardMult: 1.0,
+  },
+  {
+    id: 'cloudy',
+    emoji: '⛅',
+    name: '多云舒适',
+    desc: '微风宜人，客流平稳，适合安心精修每一件衣物',
+    dryBonus: 0,
+    rewardMult: 1.0,
+  },
+  {
+    id: 'rainy',
+    emoji: '🌧️',
+    name: '细雨绵绵',
+    desc: '雨天急洗需求增加，今日全单洗护报酬额外 +15%',
+    dryBonus: 0,
+    rewardMult: 1.15,
+  },
+  {
+    id: 'windy',
+    emoji: '🍂',
+    name: '换季清风',
+    desc: '换季清洗大件增多，今日订单完美小费格外丰厚（报酬 +10%）',
+    dryBonus: 6,
+    rewardMult: 1.1,
   },
 ];
 

@@ -19,7 +19,14 @@
     <!-- 顶部 HUD 栏 -->
     <header class="top-hud">
       <div class="brand-stats">
-        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.7</span></div>
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v0.8</span></div>
+        <div class="stat-pill day-pill">
+          <span class="stat-icon" id="weather-icon">☀️</span>
+          <div>
+            <div class="stat-value" id="day-display">第 1 天 · 1/3 件</div>
+            <div class="stat-sub" id="weather-display">晴朗微风</div>
+          </div>
+        </div>
         <div class="stat-pill">
           <span class="stat-icon">💰</span>
           <div>
@@ -98,6 +105,17 @@
       <div class="stain-tags-wrap">
         <span class="stain-tags-label">检出污渍：</span>
         <div class="stain-tags" id="stain-tags"></div>
+      </div>
+
+      <!-- 单件安全洗护倒计时（超时会持续磨损面料） -->
+      <div class="progress-wrap">
+        <div class="progress-label">
+          <span id="timer-label">⏱️ 安全洗护时长</span>
+          <span id="timer-display">55s</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill timer-fill" id="timer-fill" style="width: 100%"></div>
+        </div>
       </div>
 
       <!-- 衣物完好度条 -->
@@ -187,6 +205,26 @@
           <button class="close-btn" id="btn-close-catalog">✕</button>
         </div>
         <div class="catalog-grid" id="catalog-grid"></div>
+      </div>
+    </div>
+
+    <!-- 🌙 今日打烊营业日报弹窗 -->
+    <div class="modal-backdrop" id="day-summary-modal" style="display:none;">
+      <div class="result-card day-summary-card">
+        <div class="day-moon">🌙</div>
+        <h2 id="day-sum-title">第 1 天 · 打烊营业日报</h2>
+        <p class="res-subtitle" id="day-sum-sub">今天辛苦啦！看看今天的经营成果吧</p>
+        <div class="res-stats">
+          <div class="res-row"><span>今日处理订单</span><span id="day-sum-orders">3 件（S 级 2 件）</span></div>
+          <div class="res-row"><span>今日洗护总营收</span><span id="day-sum-gross">+¥180</span></div>
+          <div class="res-row"><span>水电与耗材开销</span><span id="day-sum-cost" style="color:#dc2626">-¥15</span></div>
+          <div class="res-row total"><span>今日净盈利</span><span id="day-sum-net">+¥165</span></div>
+        </div>
+        <div class="weather-forecast-box">
+          <div class="forecast-label">📺 明日天气预报</div>
+          <div class="forecast-text" id="day-next-weather">🌧️ 细雨绵绵 · 雨天急洗报酬 +15%</div>
+        </div>
+        <button class="primary-btn" id="btn-start-next-day">☀️ 开启第 2 天营业</button>
       </div>
     </div>
 

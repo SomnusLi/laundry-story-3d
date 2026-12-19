@@ -1023,3 +1023,46 @@ body, html, #app {
   padding: 4px 14px;
   border-radius: 99px;
 }
+
+/* 天数胶囊高亮 */
+.day-pill {
+  background: linear-gradient(135deg, rgba(254, 249, 195, 0.94), rgba(255, 255, 255, 0.92));
+  border-color: #fde68a;
+}
+
+/* 单件洗护倒计时条三态 */
+.timer-fill {
+  background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+}
+.timer-fill.warn {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+}
+.timer-fill.overtime {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+  animation: pulse 0.9s infinite;
+}
+
+/* 打烊营业日报 */
+.day-moon {
+  font-size: 48px;
+  margin-bottom: 6px;
+}
+.weather-forecast-box {
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin-bottom: 16px;
+  text-align: left;
+}
+.forecast-label {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0284c7;
+  margin-bottom: 3px;
+}
+.forecast-text {
+  font-size: 12px;
+  font-weight: 700;
+  color: #0f172a;
+}
