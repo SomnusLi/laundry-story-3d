@@ -12,7 +12,7 @@ import {
   WEATHERS,
 } from './data.js';
 import { WashableItem } from './washableItems.js';
-import { loadEmbeddedModel, preloadAllModels } from './modelLoader.js';
+import { loadEmbeddedModel, parseCustomGLBBuffer, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
 import { telemetry } from './telemetry.js';
 
@@ -258,7 +258,8 @@ class HandWashGame {
     const pool = this.state.unlockedItems;
     const typeId = forceTypeId || pool[Math.floor(Math.random() * pool.length)];
     this.currentItemDef = ITEM_TYPES.find((i) => i.id === typeId) || ITEM_TYPES[0];
-    const gltfScene = await loadEmbeddedModel(this.currentItemDef.shapeType);
+    const modelKey = this.currentItemDef.modelKey || this.currentItemDef.shapeType;
+    const gltfScene = await loadEmbeddedModel(modelKey);
     this.currentItem = new WashableItem(this.currentItemDef, isVip, gltfScene);
     this.workbenchGroup.add(this.currentItem.group);
 
@@ -835,7 +836,7 @@ class HandWashGame {
 
     const sec1 = document.createElement('div');
     sec1.className = 'panel-section-title';
-    sec1.textContent = '🧺 8 大洗护分类（共 28 款材质/品质）';
+    sec1.textContent = `🧺 ${ITEM_CATEGORIES.length} 大洗护分类（共 ${ITEM_TYPES.length} 款材质/品质）`;
     container.appendChild(sec1);
 
     // 8 大分类快捷切换网格
@@ -1188,6 +1189,23 @@ class HandWashGame {
     document.getElementById('btn-trigger-event').addEventListener('click', () => {
       this.triggerRandomEvent();
     });
+
+    // 支持按钮选择或直接拖入本地 / AI 生成的 .glb 模型即时上台试洗
+    const glbInput = document.getElementById('input-glb-file');
+    document.getElementById('btn-import-glb').addEventListener('click', () => glbInput.click());
+    glbInput.addEventListener('change', (e) => {
+      const file = e.target.files && e.target.files[0];
+      if (file) this.loadCustomGLBFile(file);
+      glbInput.value = '';
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file && file.name.toLowerCase().endsWith('.glb')) {
+        this.loadCustomGLBFile(file);
+      }
+    });
     document.getElementById('btn-catalog').addEventListener('click', () => this.openCatalog());
     document.getElementById('btn-close-catalog').addEventListener('click', () => {
       document.getElementById('catalog-modal').style.display = 'none';
@@ -1256,6 +1274,72 @@ class HandWashGame {
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
+  }
+
+  /**
+   * 路线 2：加载玩家本地导入或 AI 3D 工具生成的自定义 .glb 文件并立刻上台试洗
+   */
+  async loadCustomGLBFile(file) {
+    try {
+      const buf = await file.arrayBuffer();
+      const gltfScene = await parseCustomGLBBuffer(buf);
+      if (this.currentItem) {
+        this.workbenchGroup.remove(this.currentItem.group);
+        this.currentItem.dispose();
+      }
+      const cleanName = file.name.replace(/\.glb$/i, '');
+      this.currentItemDef = {
+        id: 'custom_glb',
+        category: 'accessory',
+        shapeType: 'accessory',
+        tier: 'luxury',
+        name: `自定义模型 · ${cleanName}`,
+        emoji: '✨',
+        baseReward: 260,
+        vipReward: 780,
+        penalty: 120,
+        timeLimit: 75,
+        delicate: false,
+        fragility: 1.0,
+        fabricTag: '🧪 自定义导入 GLB · 自由测试',
+        palette: { bg: '#f8fafc', accent: '#0ea5e9', sub: '#38bdf8' },
+        customerNote: `“已加载自定义 3D 模型（${file.name}），已自动采样外表面污渍与残留物！”`,
+        catalogLore: '自定义导入的 3D 模型。',
+      };
+      this.currentItem = new WashableItem(this.currentItemDef, false, gltfScene);
+      this.workbenchGroup.add(this.currentItem.group);
+
+      this.state.isVipOrder = false;
+      this.state.orderBonusEarned = 0;
+      this.state.orderFinished = false;
+      this.state.perfectNotified = false;
+      this.state.orderTimeLimit = 75;
+      this.state.orderTimeLeft = 75;
+      this.updateTimerUI();
+      this.updateIntegrityUI(100);
+      this.updateQualityUI();
+
+      document.getElementById('order-title').textContent = `✨ ${cleanName}`;
+      document.getElementById('fabric-badge').textContent = this.currentItemDef.fabricTag;
+      document.getElementById('order-desc').textContent = this.currentItemDef.customerNote;
+
+      const tagsEl = document.getElementById('stain-tags');
+      tagsEl.innerHTML = '';
+      this.currentItem.presentStainTypes.forEach((stId) => {
+        const st = STAIN_TYPES[stId];
+        const span = document.createElement('span');
+        span.className = 'stain-chip';
+        span.style.backgroundColor = st.colorHex;
+        span.textContent = `${st.emoji} ${st.name}`;
+        tagsEl.appendChild(span);
+      });
+
+      sound.playCash();
+      this.showToast(`🎉 已成功导入 ${file.name} 上台试洗！`);
+    } catch (err) {
+      sound.playErrorBuzz();
+      this.showToast(`❌ GLB 解析失败：${err.message || err}`);
+    }
   }
 
   loadSettings() {

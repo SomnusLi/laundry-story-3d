@@ -1128,10 +1128,10 @@ body, html, #app {
   white-space: nowrap;
 }
 
-/* 右侧 8 大分类筛选胶囊网格 */
+/* 右侧 9 大分类 3x3 筛选胶囊网格 */
 .cat-filter-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 5px;
   margin-bottom: 6px;
 }

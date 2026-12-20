@@ -1,7 +1,9 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { EMBEDDED_MODELS } from './embeddedModels.js';
 
 const loader = new GLTFLoader();
+loader.setMeshoptDecoder(MeshoptDecoder);
 const modelCache = new Map();
 
 function base64ToArrayBuffer(base64) {
@@ -15,16 +17,15 @@ function base64ToArrayBuffer(base64) {
 }
 
 /**
- * 离线解析并缓存开源 3D .glb 模型（零网络请求，完全兼容 file:// 双击运行）
+ * 离线解析并缓存开源 3D .glb 模型（支持标准 GLB 与 Meshopt 压缩 GLB）
  */
 export function loadEmbeddedModel(key) {
+  if (!key || !EMBEDDED_MODELS[key]) return Promise.resolve(null);
   if (modelCache.has(key)) {
     return Promise.resolve(modelCache.get(key).clone(true));
   }
-  const b64 = EMBEDDED_MODELS[key];
-  if (!b64) return Promise.resolve(null);
 
-  const arrayBuffer = base64ToArrayBuffer(b64);
+  const arrayBuffer = base64ToArrayBuffer(EMBEDDED_MODELS[key]);
   return new Promise((resolve, reject) => {
     loader.parse(
       arrayBuffer,
@@ -33,6 +34,20 @@ export function loadEmbeddedModel(key) {
         modelCache.set(key, gltf.scene);
         resolve(gltf.scene.clone(true));
       },
+      (err) => reject(err)
+    );
+  });
+}
+
+/**
+ * 解析用户本地导入/拖拽的自定义 .glb 文件（用于直接测试 AI 3D 工具生成的模型）
+ */
+export function parseCustomGLBBuffer(arrayBuffer) {
+  return new Promise((resolve, reject) => {
+    loader.parse(
+      arrayBuffer,
+      '',
+      (gltf) => resolve(gltf.scene),
       (err) => reject(err)
     );
   });

@@ -441,6 +441,29 @@ export class WashableItem {
     return [cx, cy];
   }
 
+  /**
+   * 叠加真实平铺布料柔和斜向褶皱阴影与边缘暗角，显著消除纯色平纸感
+   */
+  drawClothFoldShading(ctx, S) {
+    // 1. 柔和斜向褶皱光影条纹
+    const foldGrad = ctx.createLinearGradient(0, 0, S, S * 0.85);
+    foldGrad.addColorStop(0, 'rgba(15, 23, 42, 0.08)');
+    foldGrad.addColorStop(0.22, 'rgba(255, 255, 255, 0.14)');
+    foldGrad.addColorStop(0.45, 'rgba(15, 23, 42, 0.09)');
+    foldGrad.addColorStop(0.68, 'rgba(255, 255, 255, 0.12)');
+    foldGrad.addColorStop(0.88, 'rgba(15, 23, 42, 0.11)');
+    foldGrad.addColorStop(1, 'rgba(255, 255, 255, 0.06)');
+    ctx.fillStyle = foldGrad;
+    ctx.fillRect(0, 0, S, S);
+
+    // 2. 轻微边缘环境光遮蔽（AO）
+    const ao = ctx.createRadialGradient(S * 0.5, S * 0.5, S * 0.25, S * 0.5, S * 0.5, S * 0.68);
+    ao.addColorStop(0, 'rgba(0,0,0,0)');
+    ao.addColorStop(1, 'rgba(15,23,42,0.14)');
+    ctx.fillStyle = ao;
+    ctx.fillRect(0, 0, S, S);
+  }
+
   drawBasePattern() {
     const ctx = this.baseCtx;
     const S = this.texSize;
@@ -468,6 +491,7 @@ export class WashableItem {
       ctx.fillStyle = pal.accent;
       ctx.fillRect(S * 0.35, S * 0.41, S * 0.3, 12);
       ctx.fillRect(S * 0.39, S * 0.45, S * 0.22, 8);
+      this.drawClothFoldShading(ctx, S);
     } else if (this.typeId === 'shirt') {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
@@ -477,17 +501,22 @@ export class WashableItem {
       for (let x = 0; x < S; x += 14) {
         ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, S); ctx.stroke();
       }
-      // 门襟与一排精致纽扣
+      // 门襟阴影与一排立体高光纽扣
       ctx.fillStyle = pal.collar;
       ctx.fillRect(S * 0.48, S * 0.14, S * 0.04, S * 0.82);
-      ctx.fillStyle = pal.accent;
       for (let y = S * 0.2; y < S * 0.88; y += 54) {
+        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.beginPath(); ctx.arc(S * 0.504, y + 2, 6, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = pal.accent;
         ctx.beginPath(); ctx.arc(S * 0.5, y, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.beginPath(); ctx.arc(S * 0.496, y - 1.5, 2, 0, Math.PI * 2); ctx.fill();
       }
       // 左胸精致贴袋
       ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 3;
       ctx.strokeRect(S * 0.57, S * 0.28, S * 0.1, S * 0.12);
+      this.drawClothFoldShading(ctx, S);
     } else if (this.typeId === 'pants') {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
@@ -497,6 +526,15 @@ export class WashableItem {
       for (let i = -S; i < S * 2; i += 10) {
         ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
       }
+      // 大腿自然磨白做旧猫须高光
+      const washL = ctx.createRadialGradient(S * 0.3, S * 0.45, 10, S * 0.3, S * 0.45, 95);
+      washL.addColorStop(0, 'rgba(255,255,255,0.16)');
+      washL.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = washL; ctx.fillRect(0, 0, S, S);
+      const washR = ctx.createRadialGradient(S * 0.7, S * 0.45, 10, S * 0.7, S * 0.45, 95);
+      washR.addColorStop(0, 'rgba(255,255,255,0.16)');
+      washR.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = washR; ctx.fillRect(0, 0, S, S);
       // 腰头与皮带袢 + 车线
       ctx.fillStyle = pal.collar;
       ctx.fillRect(0, 0, S, S * 0.11);
@@ -511,19 +549,23 @@ export class WashableItem {
       // 金属扣
       ctx.fillStyle = pal.accent;
       ctx.beginPath(); ctx.arc(S * 0.5, S * 0.06, 9, 0, Math.PI * 2); ctx.fill();
+      this.drawClothFoldShading(ctx, S);
     } else if (this.typeId === 'coat') {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      // 羽绒服/外套横向压格车线
-      ctx.strokeStyle = 'rgba(15,23,42,0.16)';
-      ctx.lineWidth = 4;
-      for (let y = 56; y < S; y += 56) {
-        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke();
+      // 羽绒服/外套立体充绒横向压格光影
+      for (let y = 0; y < S; y += 56) {
+        const g = ctx.createLinearGradient(0, y, 0, y + 56);
+        g.addColorStop(0, 'rgba(15,23,42,0.18)');
+        g.addColorStop(0.35, 'rgba(255,255,255,0.14)');
+        g.addColorStop(0.85, 'rgba(15,23,42,0.06)');
+        g.addColorStop(1, 'rgba(15,23,42,0.22)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, y, S, 56);
       }
       // 中央金属拉链门襟
       ctx.fillStyle = pal.accent;
       ctx.fillRect(S * 0.492, S * 0.08, S * 0.016, S * 0.88);
-      // 两侧斜插拉链口袋
       ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 4;
       ctx.beginPath();
@@ -533,7 +575,6 @@ export class WashableItem {
     } else if (this.typeId === 'sweater') {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      // 复古针织菱形麻花纹理
       ctx.strokeStyle = pal.accent;
       ctx.globalAlpha = 0.35;
       ctx.lineWidth = 4;
@@ -542,9 +583,22 @@ export class WashableItem {
         ctx.beginPath(); ctx.moveTo(i + S, 0); ctx.lineTo(i, S); ctx.stroke();
       }
       ctx.globalAlpha = 1;
-      // 底部罗纹收边
       ctx.fillStyle = pal.collar;
       ctx.fillRect(0, S * 0.88, S, S * 0.12);
+      this.drawClothFoldShading(ctx, S);
+    } else if (this.typeId === 'accessory') {
+      // 玩偶与帽子柔和织物底色
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = pal.accent;
+      ctx.globalAlpha = 0.2;
+      for (let y = 12; y < S; y += 22) {
+        for (let x = 12; x < S; x += 22) {
+          ctx.beginPath(); ctx.arc(x, y, 4, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      ctx.globalAlpha = 1;
+      this.drawClothFoldShading(ctx, S);
     } else if (this.typeId === 'sneaker') {
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
