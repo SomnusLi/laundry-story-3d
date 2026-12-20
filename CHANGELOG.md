@@ -2,6 +2,11 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 规范记录所有重要变更。
 
+## [0.8.2] - 2026-12-20
+
+### 修复 (Fixed)
+- **修复 `spawnOrder()` 中抛出 `ReferenceError: dt is not defined` 异常**：移除因批量替换误插入 `spawnOrder()` 中的手劲衰减代码（仅保留在 `animate()` 主循环中）。
+
 ## [0.8.1] - 2026-12-20
 
 ### 新增 (Added)

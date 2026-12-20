@@ -239,13 +239,6 @@ class HandWashGame {
   }
 
   async spawnOrder(forceTypeId = null, isVip = false) {
-    // 手劲速度自然衰减并刷新实时手劲仪表条
-    if (!this.isLeftDown || now - this.lastMoveTime > 90) {
-      this.smoothSpeed *= Math.pow(0.06, dt);
-      if (this.smoothSpeed < 5) this.smoothSpeed = 0;
-    }
-    this.updateForceMeterUI();
-
     if (this.currentItem) {
       this.workbenchGroup.remove(this.currentItem.group);
       this.currentItem.dispose();
