@@ -62,7 +62,7 @@ export class WashableItem {
     this.material = new THREE.MeshStandardMaterial({
       map: this.texture,
       bumpMap: this.bumpTexture,
-      bumpScale: typeId === 'carpet' ? 0.032 : 0.012,
+      bumpScale: this.typeId === 'carpet' ? 0.032 : 0.012,
       roughness: 0.78,
       metalness: 0.04,
       side: THREE.DoubleSide,

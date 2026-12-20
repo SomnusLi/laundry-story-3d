@@ -2,6 +2,11 @@
 
 本项目遵循 [语义化版本 (SemVer)](https://semver.org/lang/zh-CN/) 规范记录所有重要变更。
 
+## [0.9.1] - 2026-12-20
+
+### 修复 (Fixed)
+- **修复 `WashableItem` 构造函数中 `ReferenceError: typeId is not defined` 异常**：将 `bumpScale` 中的裸 `typeId` 修正为 `this.typeId`。
+
 ## [0.9.0] - 2026-12-20
 
 ### 新增 (Added)
