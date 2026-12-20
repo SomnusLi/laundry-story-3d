@@ -1117,3 +1117,55 @@ body, html, #app {
 }
 .force-fill.mid { background: #38bdf8; }
 .force-fill.hard { background: #ef4444; }
+
+/* 品质等级徽章 */
+.tier-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 99px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+
+/* 右侧 8 大分类筛选胶囊网格 */
+.cat-filter-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.cat-filter-btn {
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  border-radius: 10px;
+  padding: 5px 2px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  transition: all 0.14s;
+}
+.cat-filter-btn:hover { border-color: #38bdf8; background: #f0f9ff; }
+.cat-filter-btn.active {
+  background: linear-gradient(135deg, #0ea5e9, #2563eb);
+  border-color: #0284c7;
+  color: #fff;
+}
+.cat-filter-btn span:first-child { font-size: 15px; line-height: 1.1; }
+
+/* 28 款全材质图鉴滚动容器 */
+.catalog-card {
+  width: 660px;
+  max-height: 82vh;
+  display: flex;
+  flex-direction: column;
+}
+.catalog-grid {
+  overflow-y: auto;
+  padding-right: 4px;
+}

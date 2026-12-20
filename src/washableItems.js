@@ -5,8 +5,10 @@ import { STAIN_TYPES, POTIONS, RESIDUE_POOL } from './data.js';
  * 3D 可洗物品（v0.5.0 接入真实开源 .glb 模型 + 真实 UV 采样随机污渍 + 随机残留物事件）
  */
 export class WashableItem {
-  constructor(typeId, isVip = false, gltfScene = null) {
-    this.typeId = typeId;
+  constructor(itemDef, isVip = false, gltfScene = null) {
+    this.itemDef = itemDef;
+    this.typeId = itemDef.shapeType || itemDef.id;
+    this.fragility = itemDef.fragility || 1.0;
     this.isVip = isVip;
     this.gltfScene = gltfScene;
     this.group = new THREE.Group();
@@ -69,15 +71,15 @@ export class WashableItem {
     // 脏标记：避免高频 pointermove 重复合成上传 512x512 贴图造成卡顿
     this._textureDirty = false;
 
-    // 1. 装配模型（T 恤采用平铺写实薄布，运动鞋/抱枕采用开源 .glb，地毯采用微卷流苏）
+    // 1. 按 8 大分类装配独立 3D 造型
     if (this.gltfScene) {
       this.setupExternalGLTFModel(this.gltfScene);
     } else {
       this.texture.flipY = true;
-      if (this.typeId === 'tshirt') {
-        this.buildFlatRealisticTShirt();
-      } else {
+      if (this.typeId === 'carpet') {
         this.buildRealisticCarpet();
+      } else {
+        this.buildFlatGarment(this.typeId);
       }
     }
 
@@ -225,52 +227,123 @@ export class WashableItem {
   }
 
   /**
-   * 平面感写实平铺 T 恤（超薄柔软平铺剪裁 + 自然微褶皱 + 100% 不重叠平面 UV）
+   * 统一构建 5 种平面感写实平铺服装（T恤/长袖衬衫/长裤/蓬松外套/针织毛衣）
+   * 拥有各自独立剪裁轮廓、自然薄布微褶皱与 100% 不重叠平面 UV
    */
-  buildFlatRealisticTShirt() {
+  buildFlatGarment(shapeType) {
     const shape = new THREE.Shape();
-    // 顺时针勾勒自然平铺在桌面的真实短袖 T 恤轮廓
-    shape.moveTo(-0.48, 1.56); // 左领肩交界
-    shape.quadraticCurveTo(0, 1.24, 0.48, 1.56); // 自然前圆领弧度
-    shape.lineTo(1.12, 1.4); // 右肩斜线
-    shape.lineTo(2.05, 0.72); // 右袖外沿
-    shape.quadraticCurveTo(2.08, 0.66, 2.02, 0.6); // 右袖角圆润过渡
-    shape.lineTo(1.56, -0.02); // 右袖口
-    shape.quadraticCurveTo(1.22, 0.22, 1.12, 0.14); // 右腋下自然折角
-    shape.lineTo(1.1, -1.58); // 右衣侧
-    shape.quadraticCurveTo(0, -1.66, -1.1, -1.58); // 下摆微弧
-    shape.lineTo(-1.12, 0.14); // 左衣侧
-    shape.quadraticCurveTo(-1.22, 0.22, -1.56, -0.02); // 左腋下
-    shape.lineTo(-2.02, 0.6); // 左袖口
-    shape.quadraticCurveTo(-2.08, 0.66, -2.05, 0.72);
-    shape.lineTo(-1.12, 1.4); // 左肩斜线
-    shape.closePath();
+    let minX = -2.15, maxX = 2.15, minZ = -1.72, maxZ = 1.72;
+    let depth = 0.035;
 
-    // 极薄平铺厚度（仅 0.035m + 柔和圆角倒边），彻底告别硬立体感
+    if (shapeType === 'tshirt') {
+      shape.moveTo(-0.48, 1.56);
+      shape.quadraticCurveTo(0, 1.24, 0.48, 1.56);
+      shape.lineTo(1.12, 1.4);
+      shape.lineTo(2.05, 0.72);
+      shape.quadraticCurveTo(2.08, 0.66, 2.02, 0.6);
+      shape.lineTo(1.56, -0.02);
+      shape.quadraticCurveTo(1.22, 0.22, 1.12, 0.14);
+      shape.lineTo(1.1, -1.58);
+      shape.quadraticCurveTo(0, -1.66, -1.1, -1.58);
+      shape.lineTo(-1.12, 0.14);
+      shape.quadraticCurveTo(-1.22, 0.22, -1.56, -0.02);
+      shape.lineTo(-2.02, 0.6);
+      shape.quadraticCurveTo(-2.08, 0.66, -2.05, 0.72);
+      shape.lineTo(-1.12, 1.4);
+      shape.closePath();
+    } else if (shapeType === 'shirt') {
+      // 长袖商务翻领衬衫
+      minX = -2.35; maxX = 2.35; minZ = -1.75; maxZ = 1.75;
+      shape.moveTo(-0.42, 1.62);
+      shape.lineTo(0, 1.32);
+      shape.lineTo(0.42, 1.62);
+      shape.lineTo(1.08, 1.44);
+      shape.lineTo(2.26, -0.42);
+      shape.lineTo(1.82, -0.68);
+      shape.lineTo(1.06, 0.42);
+      shape.lineTo(1.04, -1.58);
+      shape.quadraticCurveTo(0, -1.68, -1.04, -1.58);
+      shape.lineTo(-1.06, 0.42);
+      shape.lineTo(-1.82, -0.68);
+      shape.lineTo(-2.26, -0.42);
+      shape.lineTo(-1.08, 1.44);
+      shape.closePath();
+    } else if (shapeType === 'pants') {
+      // 平铺双腿长裤
+      minX = -1.35; maxX = 1.35; minZ = -1.85; maxZ = 1.85;
+      depth = 0.045;
+      shape.moveTo(-1.02, 1.72);
+      shape.lineTo(1.02, 1.72);
+      shape.lineTo(1.16, -1.72);
+      shape.lineTo(0.32, -1.72);
+      shape.lineTo(0.06, 0.35);
+      shape.quadraticCurveTo(0, 0.45, -0.06, 0.35);
+      shape.lineTo(-0.32, -1.72);
+      shape.lineTo(-1.16, -1.72);
+      shape.closePath();
+    } else if (shapeType === 'coat') {
+      // 宽大立领蓬松外套 / 羽绒服 / 夹克
+      minX = -2.35; maxX = 2.35; minZ = -1.82; maxZ = 1.82;
+      depth = 0.095;
+      shape.moveTo(-0.5, 1.72);
+      shape.lineTo(0.5, 1.72);
+      shape.lineTo(1.24, 1.46);
+      shape.lineTo(2.26, -0.35);
+      shape.lineTo(1.72, -0.65);
+      shape.lineTo(1.18, 0.42);
+      shape.lineTo(1.2, -1.66);
+      shape.quadraticCurveTo(0, -1.74, -1.2, -1.66);
+      shape.lineTo(-1.18, 0.42);
+      shape.lineTo(-1.72, -0.65);
+      shape.lineTo(-2.26, -0.35);
+      shape.lineTo(-1.24, 1.46);
+      shape.closePath();
+    } else {
+      // sweater: 圆领厚织长袖毛衣
+      minX = -2.3; maxX = 2.3; minZ = -1.72; maxZ = 1.72;
+      depth = 0.075;
+      shape.moveTo(-0.46, 1.56);
+      shape.quadraticCurveTo(0, 1.26, 0.46, 1.56);
+      shape.lineTo(1.14, 1.4);
+      shape.lineTo(2.2, -0.32);
+      shape.lineTo(1.74, -0.6);
+      shape.lineTo(1.1, 0.38);
+      shape.lineTo(1.06, -1.55);
+      shape.quadraticCurveTo(0, -1.62, -1.06, -1.55);
+      shape.lineTo(-1.1, 0.38);
+      shape.lineTo(-1.74, -0.6);
+      shape.lineTo(-2.2, -0.32);
+      shape.lineTo(-1.14, 1.4);
+      shape.closePath();
+    }
+
     const geo = new THREE.ExtrudeGeometry(shape, {
-      depth: 0.035,
+      depth,
       bevelEnabled: true,
-      bevelThickness: 0.018,
-      bevelSize: 0.02,
+      bevelThickness: depth * 0.42,
+      bevelSize: 0.025,
       bevelSegments: 3,
-      curveSegments: 28,
+      curveSegments: 24,
     });
     geo.rotateX(-Math.PI / 2);
 
     const pos = geo.attributes.position;
     const uv = geo.attributes.uv;
+    const spanX = maxX - minX;
+    const spanZ = maxZ - minZ;
+
     for (let i = 0; i < pos.count; i++) {
       const x = pos.getX(i);
       const y = pos.getY(i);
       const z = pos.getZ(i);
-      // 极细腻平铺棉布微起伏（自然柔顺，绝不鼓包）
+      // 外套/毛衣增加柔和蓬松感，衬衫/T恤保持轻柔平铺褶皱
+      const amp = shapeType === 'coat' ? 0.026 : shapeType === 'sweater' ? 0.02 : 0.013;
       const gentleFold =
-        Math.sin(x * 3.2 + z * 1.6) * 0.014 +
-        Math.cos(z * 2.8 - x * 1.4) * 0.01;
+        Math.sin(x * 3.0 + z * 1.6) * amp + Math.cos(z * 2.8 - x * 1.3) * (amp * 0.7);
       pos.setY(i, y + gentleFold + 0.055);
 
-      const u = THREE.MathUtils.clamp((x + 2.15) / 4.3, 0.02, 0.98);
-      const v = THREE.MathUtils.clamp(1 - (z + 1.72) / 3.44, 0.02, 0.98);
+      const u = THREE.MathUtils.clamp((x - minX) / spanX, 0.02, 0.98);
+      const v = THREE.MathUtils.clamp(1 - (z - minZ) / spanZ, 0.02, 0.98);
       uv.setXY(i, u, v);
 
       const gx = Math.min(this.gridRes - 1, Math.floor(u * this.gridRes));
@@ -290,7 +363,6 @@ export class WashableItem {
     mesh.userData.washable = true;
     this.group.add(mesh);
 
-    // 用外部射线采集平铺 T 恤正面可见采样点
     this.group.updateMatrixWorld(true);
     const bounds = new THREE.Box3().setFromObject(mesh);
     this.sampleOuterVisibleSurface(mesh, bounds);
@@ -372,28 +444,16 @@ export class WashableItem {
   drawBasePattern() {
     const ctx = this.baseCtx;
     const S = this.texSize;
+    const pal = this.itemDef.palette || { bg: '#f8fafc', collar: '#e2e8f0', accent: '#0ea5e9', sub: '#f59e0b' };
 
     if (this.typeId === 'tshirt') {
-      const palettes = [
-        { bg: '#f8fafc', collar: '#e2e8f0', printMain: '#0ea5e9', printSub: '#f59e0b' },
-        { bg: '#fffbf5', collar: '#fed7aa', printMain: '#f97316', printSub: '#0284c7' },
-        { bg: '#f3fdf7', collar: '#bbf7d0', printMain: '#10b981', printSub: '#6366f1' },
-      ];
-      const pal = palettes[Math.floor(Math.random() * palettes.length)];
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-
-      // 细腻棉布平纹质感
       ctx.strokeStyle = 'rgba(15,23,42,0.032)';
       ctx.lineWidth = 1;
       for (let i = 0; i < S; i += 5) {
-        ctx.beginPath();
-        ctx.moveTo(0, i);
-        ctx.lineTo(S, i);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(S, i); ctx.stroke();
       }
-
-      // 领口罗纹包边与内侧小领标（极大提升平铺写实度）
       ctx.strokeStyle = pal.collar;
       ctx.lineWidth = 16;
       ctx.beginPath();
@@ -402,93 +462,140 @@ export class WashableItem {
       ctx.fillStyle = '#334155';
       ctx.fillRect(S * 0.475, S * 0.135, S * 0.05, 10);
 
-      // 袖口与下摆双车线细节
-      ctx.strokeStyle = 'rgba(100,116,139,0.28)';
+      // 胸口精致印花
+      ctx.fillStyle = pal.sub;
+      ctx.beginPath(); ctx.arc(S * 0.5, S * 0.37, 44, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(S * 0.35, S * 0.41, S * 0.3, 12);
+      ctx.fillRect(S * 0.39, S * 0.45, S * 0.22, 8);
+    } else if (this.typeId === 'shirt') {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, S, S);
+      // 细条纹/衬衫织纹
+      ctx.strokeStyle = 'rgba(15,23,42,0.045)';
       ctx.lineWidth = 2;
-      ctx.setLineDash([5, 4]);
+      for (let x = 0; x < S; x += 14) {
+        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, S); ctx.stroke();
+      }
+      // 门襟与一排精致纽扣
+      ctx.fillStyle = pal.collar;
+      ctx.fillRect(S * 0.48, S * 0.14, S * 0.04, S * 0.82);
+      ctx.fillStyle = pal.accent;
+      for (let y = S * 0.2; y < S * 0.88; y += 54) {
+        ctx.beginPath(); ctx.arc(S * 0.5, y, 5.5, 0, Math.PI * 2); ctx.fill();
+      }
+      // 左胸精致贴袋
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 3;
+      ctx.strokeRect(S * 0.57, S * 0.28, S * 0.1, S * 0.12);
+    } else if (this.typeId === 'pants') {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, S, S);
+      // 斜纹丹宁/西裤布纹
+      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+      ctx.lineWidth = 2;
+      for (let i = -S; i < S * 2; i += 10) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
+      }
+      // 腰头与皮带袢 + 车线
+      ctx.fillStyle = pal.collar;
+      ctx.fillRect(0, 0, S, S * 0.11);
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.moveTo(S * 0.24, S * 0.91);
-      ctx.lineTo(S * 0.76, S * 0.91);
+      ctx.moveTo(S * 0.5, S * 0.11);
+      ctx.lineTo(S * 0.5, S * 0.36);
       ctx.stroke();
       ctx.setLineDash([]);
-
-      // 胸口精致复古日落印花
-      ctx.fillStyle = pal.printSub;
-      ctx.beginPath();
-      ctx.arc(S * 0.5, S * 0.37, 46, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = pal.printMain;
-      ctx.fillRect(S * 0.35, S * 0.41, S * 0.3, 12);
-      ctx.fillRect(S * 0.38, S * 0.45, S * 0.24, 8);
-      ctx.fillRect(S * 0.42, S * 0.485, S * 0.16, 6);
-    } else if (this.typeId === 'sneaker') {
-      ctx.fillStyle = '#f8fafc';
+      // 金属扣
+      ctx.fillStyle = pal.accent;
+      ctx.beginPath(); ctx.arc(S * 0.5, S * 0.06, 9, 0, Math.PI * 2); ctx.fill();
+    } else if (this.typeId === 'coat') {
+      ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      // 运动网眼与撞色条纹
-      ctx.fillStyle = 'rgba(37, 99, 235, 0.16)';
+      // 羽绒服/外套横向压格车线
+      ctx.strokeStyle = 'rgba(15,23,42,0.16)';
+      ctx.lineWidth = 4;
+      for (let y = 56; y < S; y += 56) {
+        ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(S, y); ctx.stroke();
+      }
+      // 中央金属拉链门襟
+      ctx.fillStyle = pal.accent;
+      ctx.fillRect(S * 0.492, S * 0.08, S * 0.016, S * 0.88);
+      // 两侧斜插拉链口袋
+      ctx.strokeStyle = pal.accent;
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(S * 0.32, S * 0.58); ctx.lineTo(S * 0.37, S * 0.72);
+      ctx.moveTo(S * 0.68, S * 0.58); ctx.lineTo(S * 0.63, S * 0.72);
+      ctx.stroke();
+    } else if (this.typeId === 'sweater') {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, S, S);
+      // 复古针织菱形麻花纹理
+      ctx.strokeStyle = pal.accent;
+      ctx.globalAlpha = 0.35;
+      ctx.lineWidth = 4;
+      for (let i = -S; i < S * 2; i += 44) {
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(i + S, 0); ctx.lineTo(i, S); ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+      // 底部罗纹收边
+      ctx.fillStyle = pal.collar;
+      ctx.fillRect(0, S * 0.88, S, S * 0.12);
+    } else if (this.typeId === 'sneaker') {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(0, 0, S, S);
+      ctx.fillStyle = pal.sub || 'rgba(37, 99, 235, 0.2)';
+      ctx.globalAlpha = 0.22;
       for (let y = 8; y < S; y += 14) {
         for (let x = 8; x < S; x += 14) {
-          ctx.beginPath();
-          ctx.arc(x, y, 2.5, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.beginPath(); ctx.arc(x, y, 2.5, 0, Math.PI * 2); ctx.fill();
         }
       }
-      ctx.fillStyle = this.isVip ? '#ef4444' : '#2563eb';
-      ctx.globalAlpha = 0.25;
+      ctx.fillStyle = pal.accent;
+      ctx.globalAlpha = 0.32;
       ctx.fillRect(0, S * 0.4, S, S * 0.22);
       ctx.globalAlpha = 1;
     } else if (this.typeId === 'quilt') {
-      ctx.fillStyle = this.isVip ? '#fdf4ff' : '#fef3c7';
+      ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      // 精致丝绒暗格纹
-      ctx.strokeStyle = 'rgba(217, 119, 6, 0.22)';
+      ctx.strokeStyle = pal.accent;
+      ctx.globalAlpha = 0.26;
       ctx.lineWidth = 3;
       const step = 48;
       for (let i = -S; i < S * 2; i += step) {
-        ctx.beginPath();
-        ctx.moveTo(i, 0);
-        ctx.lineTo(i + S, S);
-        ctx.stroke();
-        ctx.beginPath();
-        ctx.moveTo(i + S, 0);
-        ctx.lineTo(i, S);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(i + S, 0); ctx.lineTo(i, S); ctx.stroke();
       }
+      ctx.globalAlpha = 1;
     } else if (this.typeId === 'carpet') {
-      ctx.fillStyle = '#991b1b';
+      ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
-      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeStyle = pal.border1 || '#fbbf24';
       ctx.lineWidth = 20;
       ctx.strokeRect(24, 24, S - 48, S - 48);
-      ctx.strokeStyle = '#1e3a8a';
+      ctx.strokeStyle = pal.border2 || '#1e3a8a';
       ctx.lineWidth = 24;
       ctx.strokeRect(58, 58, S - 116, S - 116);
-      ctx.strokeStyle = '#fef3c7';
+      ctx.strokeStyle = pal.center || '#fef3c7';
       ctx.lineWidth = 5;
       ctx.strokeRect(80, 80, S - 160, S - 160);
 
-      ctx.fillStyle = '#1e3a8a';
+      ctx.fillStyle = pal.border2 || '#1e3a8a';
       ctx.beginPath();
-      ctx.moveTo(S / 2, 106);
-      ctx.lineTo(S - 106, S / 2);
-      ctx.lineTo(S / 2, S - 106);
-      ctx.lineTo(106, S / 2);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(S / 2, 106); ctx.lineTo(S - 106, S / 2); ctx.lineTo(S / 2, S - 106); ctx.lineTo(106, S / 2);
+      ctx.closePath(); ctx.fill();
 
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = pal.border1 || '#f59e0b';
       ctx.beginPath();
-      ctx.moveTo(S / 2, 162);
-      ctx.lineTo(S - 162, S / 2);
-      ctx.lineTo(S / 2, S - 162);
-      ctx.lineTo(162, S / 2);
-      ctx.closePath();
-      ctx.fill();
+      ctx.moveTo(S / 2, 162); ctx.lineTo(S - 162, S / 2); ctx.lineTo(S / 2, S - 162); ctx.lineTo(162, S / 2);
+      ctx.closePath(); ctx.fill();
 
-      ctx.fillStyle = '#fef3c7';
-      ctx.beginPath();
-      ctx.arc(S / 2, S / 2, 38, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.fillStyle = pal.center || '#fef3c7';
+      ctx.beginPath(); ctx.arc(S / 2, S / 2, 38, 0, Math.PI * 2); ctx.fill();
     }
   }
 
@@ -716,7 +823,8 @@ export class WashableItem {
     const now = performance.now();
     if (now - this.lastDamageTime > 260) {
       this.lastDamageTime = now;
-      this.integrity = Math.max(0, this.integrity - 8);
+      const dmg = Math.max(4, Math.round(8 * this.fragility));
+      this.integrity = Math.max(0, this.integrity - dmg);
       this.drawChemicalBurn(cx, cy, brushRadiusPx * 0.72);
       this.updateComposite();
     }
@@ -755,11 +863,12 @@ export class WashableItem {
   /**
    * 娇贵面料被鼠标高速猛搓造成的轻微起球/磨损
    */
-  applyRoughWashDamage(u, v, amount = 4) {
+  applyRoughWashDamage(u, v, baseAmount = 4) {
     const now = performance.now();
     if (now - this.lastDamageTime < 550) return false;
     this.lastDamageTime = now;
-    this.integrity = Math.max(0, this.integrity - amount);
+    const dmg = Math.max(3, Math.round(baseAmount * this.fragility));
+    this.integrity = Math.max(0, this.integrity - dmg);
     if (u !== undefined && v !== undefined) {
       const [cx, cy] = this.uvToCanvasXY(u, v);
       const ctx = this.damageCtx;

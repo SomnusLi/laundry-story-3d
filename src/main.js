@@ -1,6 +1,16 @@
 import './style.css';
 import * as THREE from 'three';
-import { TOOLS, ITEM_TYPES, TOOL_UPGRADES, STAIN_TYPES, POTIONS, RANDOM_EVENTS, WEATHERS } from './data.js';
+import {
+  TOOLS,
+  ITEM_CATEGORIES,
+  ITEM_TYPES,
+  QUALITY_TIERS,
+  TOOL_UPGRADES,
+  STAIN_TYPES,
+  POTIONS,
+  RANDOM_EVENTS,
+  WEATHERS,
+} from './data.js';
 import { WashableItem } from './washableItems.js';
 import { loadEmbeddedModel, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
@@ -17,8 +27,9 @@ class HandWashGame {
       money: 50,
       reputation: 0,
       completedOrders: 0,
-      unlockedItems: ['tshirt', 'sneaker', 'quilt', 'carpet'],
-      catalogStats: { tshirt: 0, sneaker: 0, quilt: 0, carpet: 0 },
+      unlockedItems: ITEM_TYPES.map((i) => i.id),
+      selectedCategory: 'tshirt',
+      catalogStats: {},
       toolLevels: { brush_size: 0, premium_soap: 0 },
       selectedToolId: 'glove', // 'glove' | 'potion' | 'water' | 'dryer' | 'iron'
       selectedPotionId: POTIONS[0].id,
@@ -118,7 +129,7 @@ class HandWashGame {
 
     preloadAllModels().then(() => {
       telemetry.log('开源 3D 模型预加载完成', 'INFO');
-      this.spawnOrder('tshirt', false);
+      this.spawnOrder('tshirt_cotton', false);
     });
 
     this.lastFrameTime = performance.now();
@@ -246,9 +257,9 @@ class HandWashGame {
 
     const pool = this.state.unlockedItems;
     const typeId = forceTypeId || pool[Math.floor(Math.random() * pool.length)];
-    this.currentItemDef = ITEM_TYPES.find((i) => i.id === typeId);
-    const gltfScene = await loadEmbeddedModel(typeId);
-    this.currentItem = new WashableItem(typeId, isVip, gltfScene);
+    this.currentItemDef = ITEM_TYPES.find((i) => i.id === typeId) || ITEM_TYPES[0];
+    const gltfScene = await loadEmbeddedModel(this.currentItemDef.shapeType);
+    this.currentItem = new WashableItem(this.currentItemDef, isVip, gltfScene);
     this.workbenchGroup.add(this.currentItem.group);
 
     this.state.isVipOrder = isVip;
@@ -265,18 +276,26 @@ class HandWashGame {
     this.updateTimerUI();
     this.updateHUD();
 
+    const shape = this.currentItemDef.shapeType;
     this.targetSpherical = {
-      theta: typeId === 'sneaker' ? 0.65 : 0,
-      phi: typeId === 'sneaker' ? 1.0 : 0.76,
-      radius: typeId === 'carpet' ? 6.4 : 5.4,
+      theta: shape === 'sneaker' ? 0.65 : 0,
+      phi: shape === 'sneaker' ? 1.0 : 0.76,
+      radius: shape === 'carpet' ? 6.4 : shape === 'coat' || shape === 'shirt' ? 5.9 : 5.4,
     };
 
     const badge = document.getElementById('order-badge');
-    badge.textContent = isVip ? '👑 VIP 特护单 (3倍报酬)' : '常规洗护单';
+    badge.textContent = isVip ? '👑 VIP (3倍)' : '常规单';
     badge.className = isVip ? 'order-badge vip' : 'order-badge';
+
+    const tierDef = QUALITY_TIERS[this.currentItemDef.tier] || QUALITY_TIERS.common;
+    const tierEl = document.getElementById('tier-badge');
+    tierEl.textContent = tierDef.label;
+    tierEl.style.color = tierDef.color;
+    tierEl.style.backgroundColor = tierDef.bg;
+
     document.getElementById('order-title').textContent = `${this.currentItemDef.emoji} ${this.currentItemDef.name}`;
     const fabricEl = document.getElementById('fabric-badge');
-    fabricEl.textContent = this.currentItemDef.fabricTag || '🪶 普通面料';
+    fabricEl.textContent = `${this.currentItemDef.fabricTag} · 毁损赔款 ¥${this.currentItemDef.penalty}`;
     fabricEl.className = this.currentItemDef.delicate ? 'fabric-badge' : 'fabric-badge tough';
     document.getElementById('order-desc').textContent = this.currentItemDef.customerNote;
 
@@ -816,21 +835,38 @@ class HandWashGame {
 
     const sec1 = document.createElement('div');
     sec1.className = 'panel-section-title';
-    sec1.textContent = '🧺 3D 洗护品类（点击自由切换）';
+    sec1.textContent = '🧺 8 大洗护分类（共 28 款材质/品质）';
     container.appendChild(sec1);
 
-    ITEM_TYPES.forEach((item) => {
+    // 8 大分类快捷切换网格
+    const catGrid = document.createElement('div');
+    catGrid.className = 'cat-filter-grid';
+    ITEM_CATEGORIES.forEach((cat) => {
+      const btn = document.createElement('button');
+      btn.className = `cat-filter-btn ${this.state.selectedCategory === cat.id ? 'active' : ''}`;
+      btn.dataset.action = 'select-cat';
+      btn.dataset.id = cat.id;
+      btn.innerHTML = `<span>${cat.emoji}</span><span>${cat.name.slice(0, 2)}</span>`;
+      catGrid.appendChild(btn);
+    });
+    container.appendChild(catGrid);
+
+    // 当前分类下的 3~4 种品质/材质衣物
+    const catItems = ITEM_TYPES.filter((i) => i.category === this.state.selectedCategory);
+    catItems.forEach((item) => {
+      const tier = QUALITY_TIERS[item.tier] || QUALITY_TIERS.common;
       const card = document.createElement('div');
       card.className = 'shop-item-card';
+      card.style.borderLeft = `4px solid ${tier.color}`;
       card.innerHTML = `
         <div class="shop-item-top">
           <span class="shop-item-name">${item.emoji} ${item.name}</span>
-          <span class="shop-item-lv">单价 ¥${item.baseReward}</span>
+          <span class="tier-badge" style="color:${tier.color};background:${tier.bg}">${tier.label}</span>
         </div>
-        <div class="shop-item-desc">${item.desc}</div>
+        <div class="shop-item-desc">${item.fabricTag} · 毁损赔款 ¥${item.penalty}</div>
         <div class="shop-item-bottom">
-          <span class="shop-item-yield">VIP 单 ¥${item.vipReward}</span>
-          <button class="buy-btn owned" data-action="practice" data-id="${item.id}">立刻洗一件</button>
+          <span class="shop-item-yield">单价 ¥${item.baseReward} (VIP ¥${item.vipReward})</span>
+          <button class="buy-btn owned" data-action="practice" data-id="${item.id}">洗这件</button>
         </div>
       `;
       container.appendChild(card);
@@ -870,10 +906,17 @@ class HandWashGame {
     if (!btn || btn.disabled) return;
     const { action, id } = btn.dataset;
 
+    if (action === 'select-cat') {
+      this.state.selectedCategory = id;
+      sound.playPop(460);
+      this.renderPanel();
+      return;
+    }
+
     if (action === 'practice') {
       const def = ITEM_TYPES.find((i) => i.id === id);
       this.spawnOrder(id, false);
-      this.showToast(`🧺 已切换待洗物品：${def.name}`);
+      this.showToast(`🧺 已切换待洗物品：${def.name}（${QUALITY_TIERS[def.tier].label}）`);
     } else if (action === 'buy-tool') {
       const upg = TOOL_UPGRADES.find((u) => u.id === id);
       const lv = this.state.toolLevels[id] || 0;
@@ -894,12 +937,17 @@ class HandWashGame {
     grid.innerHTML = '';
     ITEM_TYPES.forEach((item) => {
       const count = this.state.catalogStats[item.id] || 0;
+      const tier = QUALITY_TIERS[item.tier] || QUALITY_TIERS.common;
       const div = document.createElement('div');
       div.className = 'catalog-item unlocked';
+      div.style.borderLeft = `4px solid ${tier.color}`;
       div.innerHTML = `
-        <h4>${item.emoji} ${item.name}</h4>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+          <h4 style="margin:0;">${item.emoji} ${item.name}</h4>
+          <span class="tier-badge" style="color:${tier.color};background:${tier.bg}">${tier.label}</span>
+        </div>
         <p>${item.catalogLore}</p>
-        <div class="catalog-meta">累计洗净：${count} 件 · 基础单价 ¥${item.baseReward}</div>
+        <div class="catalog-meta">${item.fabricTag} · 单价 ¥${item.baseReward} · 已洗 ${count} 件</div>
       `;
       grid.appendChild(div);
     });
@@ -1280,7 +1328,8 @@ class HandWashGame {
           this.state.overtimeWearAccum += dt;
           if (this.state.overtimeWearAccum >= 2.0) {
             this.state.overtimeWearAccum = 0;
-            this.currentItem.integrity = Math.max(0, this.currentItem.integrity - 6);
+            const wearDmg = Math.max(4, Math.round(6 * (this.currentItemDef.fragility || 1.0)));
+            this.currentItem.integrity = Math.max(0, this.currentItem.integrity - wearDmg);
             this.updateIntegrityUI(this.currentItem.integrity);
             this.triggerDamageFlash();
             sound.playErrorBuzz();
