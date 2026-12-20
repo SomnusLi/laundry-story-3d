@@ -70,8 +70,11 @@ class HandWashGame {
     this.isLeftDown = false;
     this.isRightDown = false;
     this.lastPointer = { x: 0, y: 0 };
+    this.lastMoveTime = performance.now();
+    this.smoothSpeed = 0; // 平滑鼠标速度 (px/s)，用于模拟手洗轻重力度
     this.lastWrongToastTime = 0;
     this.lastUntreatedToastTime = 0;
+    this.lastRoughToastTime = 0;
 
     // 3D 粒子池 + 静态共享材质缓存
     this.particles = [];
@@ -236,6 +239,13 @@ class HandWashGame {
   }
 
   async spawnOrder(forceTypeId = null, isVip = false) {
+    // 手劲速度自然衰减并刷新实时手劲仪表条
+    if (!this.isLeftDown || now - this.lastMoveTime > 90) {
+      this.smoothSpeed *= Math.pow(0.06, dt);
+      if (this.smoothSpeed < 5) this.smoothSpeed = 0;
+    }
+    this.updateForceMeterUI();
+
     if (this.currentItem) {
       this.workbenchGroup.remove(this.currentItem.group);
       this.currentItem.dispose();
@@ -272,6 +282,9 @@ class HandWashGame {
     badge.textContent = isVip ? '👑 VIP 特护单 (3倍报酬)' : '常规洗护单';
     badge.className = isVip ? 'order-badge vip' : 'order-badge';
     document.getElementById('order-title').textContent = `${this.currentItemDef.emoji} ${this.currentItemDef.name}`;
+    const fabricEl = document.getElementById('fabric-badge');
+    fabricEl.textContent = this.currentItemDef.fabricTag || '🪶 普通面料';
+    fabricEl.className = this.currentItemDef.delicate ? 'fabric-badge' : 'fabric-badge tough';
     document.getElementById('order-desc').textContent = this.currentItemDef.customerNote;
 
     const tagsEl = document.getElementById('stain-tags');
@@ -304,8 +317,37 @@ class HandWashGame {
     return this.particleMatCache.get(colorHex);
   }
 
-  spawnParticles(pos, colorHex, count = 3) {
-    if (this.particles.length > 48) return;
+  /**
+   * 将平滑鼠标速度映射为手洗力度档位与数值倍率
+   */
+  getWashForceProfile() {
+    const spd = this.smoothSpeed;
+    const intensity = Math.min(1, spd / 1350);
+    if (spd < 380) {
+      return { level: 'gentle', label: '🟢 轻柔', mult: 0.85, intensity };
+    }
+    if (spd < 1050) {
+      return { level: 'standard', label: '🔵 适中', mult: 1.18, intensity };
+    }
+    return { level: 'hard', label: '🔴 猛搓！', mult: 1.78, intensity };
+  }
+
+  updateForceMeterUI() {
+    const profile = this.getWashForceProfile();
+    const pct = Math.max(8, Math.round(profile.intensity * 100));
+    document.getElementById('force-label').textContent = `✋ 手劲：${profile.label}`;
+    const fill = document.getElementById('force-fill');
+    fill.style.width = `${pct}%`;
+    fill.className =
+      profile.level === 'hard'
+        ? 'force-fill hard'
+        : profile.level === 'standard'
+        ? 'force-fill mid'
+        : 'force-fill';
+  }
+
+  spawnParticles(pos, colorHex, count = 3, speedMult = 1.0) {
+    if (this.particles.length > 56) return;
     const mat = this.getParticleMaterial(colorHex);
     for (let i = 0; i < count; i++) {
       const p = new THREE.Mesh(this.particleGeo, mat);
@@ -313,11 +355,11 @@ class HandWashGame {
       p.position.y += 0.06;
       p.userData = {
         vel: new THREE.Vector3(
-          (Math.random() - 0.5) * 2.1,
-          1.1 + Math.random() * 1.7,
-          (Math.random() - 0.5) * 2.1
+          (Math.random() - 0.5) * 2.1 * speedMult,
+          (1.0 + Math.random() * 1.6) * speedMult,
+          (Math.random() - 0.5) * 2.1 * speedMult
         ),
-        life: 0.38 + Math.random() * 0.2,
+        life: 0.36 + Math.random() * 0.2,
       };
       this.scene.add(p);
       this.particles.push(p);
@@ -419,6 +461,32 @@ class HandWashGame {
     if (!washHit) return;
 
     const brushRadius = 42 + this.state.toolLevels.brush_size * 10 + this.getBuffBrushBoost();
+    const force = this.getWashForceProfile();
+    const particleCount = force.level === 'hard' ? 5 : force.level === 'standard' ? 3 : 2;
+    const particleSpeed = 0.75 + force.intensity * 0.9;
+
+    // 娇贵面料 + 高速狂搓（使用药剂或水枪）会真实搓伤面料
+    if (
+      force.level === 'hard' &&
+      this.currentItemDef.delicate &&
+      (toolId === 'potion' || toolId === 'water')
+    ) {
+      const damaged = this.currentItem.applyRoughWashDamage(washHit.uv.x, washHit.uv.y, 4);
+      if (damaged) {
+        this.updateIntegrityUI(this.currentItem.integrity);
+        this.triggerDamageFlash();
+        sound.playErrorBuzz();
+        const now = performance.now();
+        if (now - this.lastRoughToastTime > 1400) {
+          this.lastRoughToastTime = now;
+          this.showToast(`⚠️ 用力过猛！${this.currentItemDef.name}是娇贵面料，请放慢鼠标手速轻搓！`);
+        }
+        if (this.currentItem.integrity <= 0) {
+          this.failOrderRuined('rough');
+          return;
+        }
+      }
+    }
 
     // 2. 去污药剂：随时涂抹/补涂任意污渍
     if (toolId === 'potion') {
@@ -426,18 +494,19 @@ class HandWashGame {
         washHit.uv.x,
         washHit.uv.y,
         this.state.selectedPotionId,
-        brushRadius
+        brushRadius,
+        force.mult
       );
 
       if (res.status === 'match') {
         const potion = POTIONS.find((p) => p.id === this.state.selectedPotionId);
-        sound.playNoiseBurst('foam');
-        this.spawnParticles(washHit.point, new THREE.Color(potion.color).getHex(), 3);
+        sound.playNoiseBurst('foam', force.intensity);
+        this.spawnParticles(washHit.point, new THREE.Color(potion.color).getHex(), particleCount, particleSpeed);
         this.updateQualityUI();
       } else if (res.status === 'wrong') {
         sound.playErrorBuzz();
         this.triggerDamageFlash();
-        this.spawnParticles(washHit.point, 0xef4444, 5);
+        this.spawnParticles(washHit.point, 0xef4444, 5, 1.2);
         this.updateIntegrityUI(res.integrity);
 
         const now = performance.now();
@@ -452,24 +521,25 @@ class HandWashGame {
           this.failOrderRuined();
         }
       } else {
-        sound.playNoiseBurst('foam');
-        this.spawnParticles(washHit.point, 0xffffff, 1);
+        sound.playNoiseBurst('foam', force.intensity);
+        this.spawnParticles(washHit.point, 0xffffff, 1, particleSpeed);
       }
       return;
     }
 
-    // 3. 高压水枪 / 恒温吹风 / 蒸汽精修：随时自由操作与回退补洗（晴天烘干加成）
+    // 3. 高压水枪 / 恒温吹风 / 蒸汽精修：随时自由操作与回退补洗（晴天烘干加成 + 鼠标手劲倍率）
     const weatherDryBonus = toolId === 'dryer' ? (this.state.currentWeather.dryBonus || 0) : 0;
     const res = this.currentItem.applyFreeToolAtUV(
       washHit.uv.x,
       washHit.uv.y,
       toolId,
-      brushRadius + weatherDryBonus
+      brushRadius + weatherDryBonus,
+      force.mult
     );
     const noiseType = toolId === 'water' ? 'water' : toolId === 'dryer' ? 'dry' : 'polish';
     const pColor = toolId === 'water' ? 0x38bdf8 : toolId === 'dryer' ? 0xfde047 : 0xfbbf24;
-    sound.playNoiseBurst(noiseType);
-    this.spawnParticles(washHit.point, pColor, 3);
+    sound.playNoiseBurst(noiseType, force.intensity);
+    this.spawnParticles(washHit.point, pColor, particleCount, particleSpeed);
 
     if (res.blockedByUntreated && res.stain) {
       const now = performance.now();
@@ -552,10 +622,14 @@ class HandWashGame {
     document.getElementById('res-title').textContent =
       reason === 'overtime'
         ? `${this.currentItemDef.name} 因洗护超时已磨损报废！`
+        : reason === 'rough'
+        ? `${this.currentItemDef.name} 因用力过猛被搓坏了！`
         : `${this.currentItemDef.name} 已被化学损毁！`;
     document.getElementById('res-subtitle').textContent =
       reason === 'overtime'
         ? '浸泡与搓洗时间过长导致面料严重起球/开胶变形，需赔偿顾客损失。'
+        : reason === 'rough'
+        ? '娇贵面料经不起高速狂搓，已严重起球抽丝，需赔偿顾客损失。'
         : '多次使用错误去污剂导致面料严重腐蚀褪色，需赔偿顾客损失。';
     document.getElementById('res-base').textContent = '¥0';
     document.getElementById('res-tip').textContent = '¥0';
@@ -977,9 +1051,12 @@ class HandWashGame {
 
     window.addEventListener('pointermove', (e) => {
       this.updatePointerNDC(e);
+      const now = performance.now();
       const dx = e.clientX - this.lastPointer.x;
       const dy = e.clientY - this.lastPointer.y;
+      const dtSec = Math.max(0.008, (now - this.lastMoveTime) / 1000);
       this.lastPointer = { x: e.clientX, y: e.clientY };
+      this.lastMoveTime = now;
 
       if (this.isRightDown) {
         this.targetSpherical.theta -= dx * 0.008;
@@ -988,6 +1065,10 @@ class HandWashGame {
           Math.min(1.42, this.targetSpherical.phi - dy * 0.007)
         );
       } else {
+        if (this.isLeftDown) {
+          const instSpeed = Math.min(2200, Math.hypot(dx, dy) / dtSec);
+          this.smoothSpeed = this.smoothSpeed * 0.72 + instSpeed * 0.28;
+        }
         this.pointerDirty = true;
       }
     });
@@ -1182,6 +1263,13 @@ class HandWashGame {
       this.camTarget.z + radius * Math.sin(phi) * Math.cos(theta)
     );
     this.camera.lookAt(this.camTarget);
+
+    // 手劲速度自然衰减并刷新实时手劲仪表条
+    if (!this.isLeftDown || now - this.lastMoveTime > 90) {
+      this.smoothSpeed *= Math.pow(0.06, dt);
+      if (this.smoothSpeed < 5) this.smoothSpeed = 0;
+    }
+    this.updateForceMeterUI();
 
     if (this.currentItem) {
       // 单件安全洗护倒计时（弹窗打开时自动暂停，超时后每 2 秒触发过度洗护磨损 -6% 完好度）

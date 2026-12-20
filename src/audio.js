@@ -26,22 +26,23 @@ class SoundEngine {
   }
 
   /**
-   * 播放白噪音滤波音效（用于喷泡沫、水枪、吹风、刷洗）
+   * 播放白噪音滤波音效（根据鼠标手劲 intensity: 0~1 动态调节音调、音量与节奏）
    */
-  playNoiseBurst(type = 'foam') {
+  playNoiseBurst(type = 'foam', intensity = 0.45) {
     const now = performance.now();
-    if (now - this.lastBrushTime < 75) return;
+    const minInterval = Math.max(42, 95 - intensity * 48);
+    if (now - this.lastBrushTime < minInterval) return;
     this.lastBrushTime = now;
 
     const ctx = this.ensureContext();
     if (!ctx) return;
 
-    const duration = type === 'dry' ? 0.14 : 0.09;
+    const duration = type === 'dry' ? 0.14 : 0.085;
     const bufferSize = Math.floor(ctx.sampleRate * duration);
     const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
     const data = buffer.getChannelData(0);
     for (let i = 0; i < bufferSize; i++) {
-      data[i] = (Math.random() * 2 - 1) * 0.35;
+      data[i] = (Math.random() * 2 - 1) * (0.25 + intensity * 0.28);
     }
 
     const noise = ctx.createBufferSource();
@@ -49,26 +50,26 @@ class SoundEngine {
 
     const filter = ctx.createBiquadFilter();
     const gain = ctx.createGain();
+    const volBoost = 0.75 + intensity * 0.75;
 
     if (type === 'foam') {
       filter.type = 'bandpass';
-      filter.frequency.value = 2600 + Math.random() * 600;
+      filter.frequency.value = 2100 + intensity * 1400 + Math.random() * 400;
       filter.Q.value = 2.0;
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
+      gain.gain.setValueAtTime(0.11 * volBoost, ctx.currentTime);
     } else if (type === 'water') {
       filter.type = 'bandpass';
-      filter.frequency.value = 1200 + Math.random() * 500;
+      filter.frequency.value = 950 + intensity * 1100 + Math.random() * 350;
       filter.Q.value = 0.9;
-      gain.gain.setValueAtTime(0.16, ctx.currentTime);
+      gain.gain.setValueAtTime(0.14 * volBoost, ctx.currentTime);
     } else if (type === 'dry') {
       filter.type = 'lowpass';
-      filter.frequency.value = 520 + Math.random() * 140;
-      gain.gain.setValueAtTime(0.14, ctx.currentTime);
+      filter.frequency.value = 460 + intensity * 260 + Math.random() * 100;
+      gain.gain.setValueAtTime(0.13 * volBoost, ctx.currentTime);
     } else {
-      // 精修蒸汽声
       filter.type = 'highpass';
-      filter.frequency.value = 3400;
-      gain.gain.setValueAtTime(0.1, ctx.currentTime);
+      filter.frequency.value = 3000 + intensity * 900;
+      gain.gain.setValueAtTime(0.09 * volBoost, ctx.currentTime);
     }
 
     gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);

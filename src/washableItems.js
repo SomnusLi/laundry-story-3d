@@ -693,7 +693,7 @@ export class WashableItem {
     return best;
   }
 
-  applyPotionAtUV(u, v, potionId, brushRadiusPx = 42) {
+  applyPotionAtUV(u, v, potionId, brushRadiusPx = 42, forceMult = 1.0) {
     const [cx, cy] = this.uvToCanvasXY(u, v);
     const potion = POTIONS.find((p) => p.id === potionId);
     const stain = this.getStainAtUV(u, v);
@@ -705,9 +705,9 @@ export class WashableItem {
     }
 
     if (potion.targetStain === stain.typeId) {
-      stain.treated = Math.min(1, stain.treated + 0.14);
+      stain.treated = Math.min(1, stain.treated + 0.12 * forceMult);
       if (stain.treated >= 0.85) stain.treated = 1;
-      this.drawFoamDab(cx, cy, brushRadiusPx * 0.85, potion.foamColor);
+      this.drawFoamDab(cx, cy, brushRadiusPx * (0.78 + forceMult * 0.12), potion.foamColor);
       this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.5, 0.22);
       this.updateComposite();
       return { status: 'match', stain, integrity: this.integrity };
@@ -753,39 +753,56 @@ export class WashableItem {
   }
 
   /**
-   * 自由使用水枪/吹风/精修工具（真实物理因果，可随时反复回退补洗）
-   * @param {string} toolId 'water' | 'dryer' | 'iron'
-   * @returns {{ blockedByUntreated?: boolean, stain?: object }}
+   * 娇贵面料被鼠标高速猛搓造成的轻微起球/磨损
    */
-  applyFreeToolAtUV(u, v, toolId, brushRadiusPx = 46) {
+  applyRoughWashDamage(u, v, amount = 4) {
+    const now = performance.now();
+    if (now - this.lastDamageTime < 550) return false;
+    this.lastDamageTime = now;
+    this.integrity = Math.max(0, this.integrity - amount);
+    if (u !== undefined && v !== undefined) {
+      const [cx, cy] = this.uvToCanvasXY(u, v);
+      const ctx = this.damageCtx;
+      ctx.fillStyle = 'rgba(226, 232, 240, 0.28)';
+      ctx.beginPath();
+      ctx.arc(cx, cy, 14, 0, Math.PI * 2);
+      ctx.fill();
+      this.updateComposite();
+    }
+    return true;
+  }
+
+  /**
+   * 自由使用水枪/吹风/精修工具（真实物理因果 + 鼠标手劲力度倍率）
+   * @param {string} toolId 'water' | 'dryer' | 'iron'
+   * @param {number} forceMult 鼠标移动速度映射的力度倍率 (0.8 ~ 1.8)
+   */
+  applyFreeToolAtUV(u, v, toolId, brushRadiusPx = 46, forceMult = 1.0) {
     const S = this.texSize;
     const [cx, cy] = this.uvToCanvasXY(u, v);
     const gridV = this.texture.flipY ? 1 - v : v;
+    const effRadius = brushRadiusPx * (0.85 + forceMult * 0.18);
 
     if (toolId === 'water') {
-      // 总是可以冲走泡沫并弄湿对应区域
-      this.eraseCircle(this.foamCtx, cx, cy, brushRadiusPx * 1.15, 1.0);
+      this.eraseCircle(this.foamCtx, cx, cy, effRadius * 1.15, 1.0);
 
       const stain = this.getStainAtUV(u, v);
       let blockedByUntreated = false;
       if (stain && stain.rinsed < 1) {
         if (stain.treated >= 0.55) {
-          // 已用对应药水分解：水枪高效冲净！
-          stain.rinsed = Math.min(1, stain.rinsed + 0.22);
+          stain.rinsed = Math.min(1, stain.rinsed + 0.18 * forceMult);
           if (stain.rinsed >= 0.85) {
             stain.rinsed = 1;
             const [sx, sy] = this.uvToCanvasXY(stain.u, stain.v);
             this.eraseCircle(this.dirtCtx, sx, sy, stain.radiusNorm * S * 1.35, 1.0);
           } else {
-            this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 1.05, 0.85);
+            this.eraseCircle(this.dirtCtx, cx, cy, effRadius * 1.05, 0.85);
           }
         } else {
-          // 未涂对应药水的顽固污渍：硬冲几乎冲不掉，提示玩家先拿药剂分解
           blockedByUntreated = true;
         }
       } else {
-        // 冲刷普通灰尘区域
-        this.eraseCircle(this.dirtCtx, cx, cy, brushRadiusPx * 0.95, 0.55);
+        this.eraseCircle(this.dirtCtx, cx, cy, effRadius * 0.95, 0.55);
       }
 
       // 真实弄湿布面（标记 wetGrid = 1，需吹风机吹干）
