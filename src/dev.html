@@ -19,7 +19,7 @@
     <!-- 顶部 HUD 栏 -->
     <header class="top-hud">
       <div class="brand-stats">
-        <div class="logo-badge">🧼 洗衣物语 <span>3D v1.0</span></div>
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v1.1</span></div>
         <div class="stat-pill day-pill">
           <span class="stat-icon" id="weather-icon">☀️</span>
           <div>
@@ -276,6 +276,21 @@
         </div>
         <div id="telemetry-status" class="telemetry-status" style="display:none;"></div>
         <button class="primary-btn" id="btn-close-settings" type="button">完成并返回</button>
+      </div>
+    </div>
+
+    <!-- 📞 洗护中途非阻塞来电/推门突发横幅 -->
+    <div class="call-banner" id="call-banner" style="display:none;">
+      <div class="call-banner-left">
+        <span class="call-emoji" id="call-emoji">📞</span>
+        <div>
+          <div class="call-title" id="call-title">顾客紧急来电</div>
+          <div class="call-desc" id="call-desc">能加急赶在宴会前吗？</div>
+        </div>
+      </div>
+      <div class="call-actions">
+        <button class="buy-btn" id="btn-call-accept">接下</button>
+        <button class="mini-btn" id="btn-call-decline">婉拒</button>
       </div>
     </div>
 

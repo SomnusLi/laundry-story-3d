@@ -1016,20 +1016,22 @@ export const RANDOM_EVENTS = [
 ];
 
 /**
- * 衣物残留物随机事件池（清理步骤 1 的残留物时随机触发彩蛋或微型抉择）
+ * 衣物残留物随机事件池（v1.1.0 升级：3D 实物模型 + 盲盒翻找 / 拖拽拔出 / 来回刮除 3 种交互）
  */
 export const RESIDUE_POOL = [
   {
     id: 'usb_drive',
-    label: '贴着“年终PPT”的 U 盘',
-    color: 0x38bdf8,
-    size: [0.18, 0.08, 0.28],
+    modelId: 'usb_drive',
+    interaction: 'blindbox',
+    label: '鼓鼓的神秘口袋（未知失物）',
+    revealLabel: '贴着“年终PPT”的 U 盘',
     isSpecial: true,
+    keepInTray: true,
     event: {
       emoji: '💾',
-      tag: '残留物奇遇',
-      title: '掏出打工人的救命 U 盘！',
-      desc: '你在衣物缝隙里摸出一个贴着“年终汇报最终版_绝不改了.ppt”标签的 U 盘，要是直接下水就完了！',
+      tag: '口袋盲盒奇遇',
+      title: '翻出打工人的救命 U 盘！',
+      desc: '你伸手翻开鼓鼓的暗袋，掏出一个贴着“年终汇报最终版.ppt”的金属 U 盘！已放入右上角失物托盘。',
       choices: [
         {
           label: '立刻打电话通知失主来拿',
@@ -1046,15 +1048,17 @@ export const RESIDUE_POOL = [
   },
   {
     id: 'earbud',
-    label: '单只无线蓝牙耳机',
-    color: 0xf8fafc,
-    size: [0.16, 0.16, 0.16],
+    modelId: 'earbud',
+    interaction: 'blindbox',
+    label: '鼓鼓的神秘口袋（未知失物）',
+    revealLabel: '单只无线蓝牙耳机',
     isSpecial: true,
+    keepInTray: true,
     event: {
       emoji: '🎧',
-      tag: '残留物奇遇',
-      title: '发现失踪的蓝牙耳机！',
-      desc: '清理残留时摸到一只昂贵的无线降噪耳机，顾客找了三天都没找到，正以为掉地铁上了！',
+      tag: '口袋盲盒奇遇',
+      title: '翻出失踪的无线蓝牙耳机！',
+      desc: '你在褶皱暗袋里摸出一只昂贵的降噪蓝牙耳机，顾客找了三天都没找到！已妥善放进失物托盘。',
       choices: [
         {
           label: '擦干净立刻物归原主',
@@ -1062,7 +1066,7 @@ export const RESIDUE_POOL = [
           effect: { money: 40, rep: 16 },
         },
         {
-          label: '附赠耳机清洁小棉签归还',
+          label: '附赠耳机清洁棉签归还',
           hint: '贴心爆棚！口碑 +25，接下来 2 单小费额外 +¥20',
           effect: { rep: 25, buff: { id: 'earbud_care', name: '🎧 贴心口碑 (+¥20/单)', charges: 2, flatBonus: 20 } },
         },
@@ -1070,19 +1074,48 @@ export const RESIDUE_POOL = [
     },
   },
   {
-    id: 'cash_bill',
-    label: '皱巴巴的 ¥20 纸币',
-    color: 0x22c55e,
-    size: [0.24, 0.06, 0.16],
+    id: 'diamond_ring',
+    modelId: 'diamond_ring',
+    interaction: 'blindbox',
+    label: '鼓鼓的神秘口袋（未知失物）',
+    revealLabel: '18K 闪耀求婚钻戒',
     isSpecial: true,
+    keepInTray: true,
+    event: {
+      emoji: '💍',
+      tag: '天降重宝',
+      title: '口袋里滚出一枚求婚钻戒！',
+      desc: '暗袋一翻开，一枚璀璨的 18K 黄金钻戒闪闪发亮！失主肯定急疯了，已立刻放入失物托盘保管。',
+      choices: [
+        {
+          label: '立刻联系失主原物奉还',
+          hint: '失主激动塞给你 +¥85 感谢费，口碑 +25！',
+          effect: { money: 85, rep: 25 },
+        },
+        {
+          label: '婉拒谢礼立起诚信金招牌',
+          hint: '口碑暴涨 +40，获【诚信招牌】3 单小费翻倍！',
+          effect: { rep: 40, buff: { id: 'honest_ring', name: '💍 诚信招牌 (小费×2)', charges: 3, tipMult: 2 } },
+        },
+      ],
+    },
+  },
+  {
+    id: 'cash_bill',
+    modelId: 'cash_bill',
+    interaction: 'blindbox',
+    label: '鼓鼓的神秘口袋（未知失物）',
+    revealLabel: '卷起来的 ¥20 钞票',
+    isSpecial: true,
+    keepInTray: true,
     event: {
       emoji: '💵',
       tag: '口袋财宝',
-      title: '掏出遗落的 ¥20 钞票',
-      desc: '褶皱里藏着一张叠得整整齐齐的 ¥20 纸币，顾客似乎完全忘了这件事。',
+      title: '掏出卷起来的 ¥20 钞票',
+      desc: '暗袋里藏着一卷叠得整整齐齐的绿色钞票，顾客似乎完全忘了这件事。',
       choices: [
         {
-          label: '拍照发微信归还顾客',
+          label: '拍照通知并放入托盘归还',
           hint: '赢得诚信好评！口碑 +14，顾客爽快送你 +¥15 小费',
           effect: { money: 15, rep: 14 },
         },
@@ -1095,63 +1128,84 @@ export const RESIDUE_POOL = [
     },
   },
   {
-    id: 'love_letter',
-    label: '泛黄电影票与手写情书',
-    color: 0xfb7185,
-    size: [0.24, 0.05, 0.2],
-    isSpecial: true,
-    event: {
-      emoji: '💌',
-      tag: '温情残留',
-      title: '珍藏的电影票根与情书',
-      desc: '一张五年前的电影票根夹在衣物夹层里，背面写着青涩的告白。幸好下水前被你发现了！',
-      choices: [
-        {
-          label: '用透明塑封套保护好归还',
-          hint: '顾客感动发朋友圈宣传！口碑 +22，下 2 单小费翻倍',
-          effect: { rep: 22, buff: { id: 'warm_memory', name: '💌 朋友圈爆赞 (小费×2)', charges: 2, tipMult: 2 } },
-        },
-      ],
-    },
-  },
-  {
     id: 'fountain_pen',
-    label: '没盖帽的漏墨签字笔',
-    color: 0x1e293b,
-    size: [0.3, 0.08, 0.08],
+    modelId: 'fountain_pen',
+    interaction: 'drag',
+    label: '没盖帽的漏墨签字笔（按住慢拖拔出）',
     isSpecial: false,
-    instantToast: '🖊️ 惊险排雷！及时取出漏墨签字笔，避免毁衣！额外奖励 +¥15 & 口碑 +6',
-    instantMoney: 15,
-    instantRep: 6,
+    keepInTray: true,
+    inkRisk: true,
+    instantToast: '🖊️ 完美慢拔排雷！稳稳抽出漏墨签字笔避免毁衣！额外奖励 +¥20 & 口碑 +8',
+    instantMoney: 20,
+    instantRep: 8,
   },
   {
     id: 'tissue_pack',
-    label: '揉皱的整包餐巾纸',
-    color: 0xffffff,
-    size: [0.22, 0.14, 0.18],
+    modelId: 'tissue_pack',
+    interaction: 'drag',
+    label: '卡在缝隙的餐巾纸团（按住向外拔出）',
     isSpecial: false,
-    instantToast: '🧻 幸好提前掏出整包纸巾，不然洗完满屋雪花！口碑 +4',
+    keepInTray: false,
+    instantToast: '🧻 顺利拔出餐巾纸团，避免洗完满身雪花！口碑 +4',
     instantMoney: 0,
     instantRep: 4,
   },
   {
     id: 'cat_hair',
-    label: '顽固橘猫毛团',
-    color: 0xfb923c,
-    size: [0.2, 0.16, 0.2],
+    modelId: 'cat_hair',
+    interaction: 'scrub',
+    label: '黏附的橘猫毛球（按住来回刮除）',
     isSpecial: false,
-    instantToast: '🐾 已粘除顽固宠物毛团！',
+    keepInTray: false,
+    instantToast: '🐾 顽固橘猫毛球已彻底刮除干净！',
     instantMoney: 0,
-    instantRep: 2,
+    instantRep: 3,
   },
   {
     id: 'mud_clump',
-    label: '干结泥块与小碎石',
-    color: 0x78716c,
-    size: [0.2, 0.15, 0.2],
+    modelId: 'mud_clump',
+    interaction: 'scrub',
+    label: '干结泥块与小碎石（按住来回刮除）',
     isSpecial: false,
-    instantToast: '🪨 已剔除硬质泥块与碎石！',
+    keepInTray: false,
+    instantToast: '🪨 硬质泥块与碎石已彻底剥离！',
     instantMoney: 0,
-    instantRep: 2,
+    instantRep: 3,
+  },
+];
+
+/**
+ * 洗护中途突发来电 / 推门事件池（顶部非阻塞横幅，边洗边决策）
+ */
+export const MID_WASH_CALLS = [
+  {
+    id: 'call_rush',
+    emoji: '📞',
+    title: '顾客紧急来电：能加急赶在宴会前吗？',
+    desc: '本单若顺利交付，额外追加 +¥45 加急红包！',
+    acceptLabel: '接下加急 (+¥45)',
+    declineLabel: '稳妥慢洗',
+    acceptEffect: { bonusMoney: 45, rep: 6, toast: '⚡ 已接下顾客加急！本单交付将追加 +¥45 红包！' },
+  },
+  {
+    id: 'call_perfection',
+    emoji: '🌟',
+    title: '熟客微信语音：这件对我很有纪念意义！',
+    desc: '如果拿到 S 级完美评级，额外打赏 +¥65 与 +15 口碑！',
+    acceptLabel: '包在我身上 (S级+¥65)',
+    declineLabel: '尽力而为',
+    acceptEffect: {
+      buff: { id: 'memory_s_bonus', name: '🌟 纪念精护 (S级+¥65)', charges: 1, liveBonus: 65 },
+      toast: '🌟 已答应顾客精护请求，冲刺 S 级拿 +¥65 赏金！',
+    },
+  },
+  {
+    id: 'call_walkin_soap',
+    emoji: '🛍️',
+    title: '邻居路过推门：老板，顺手买瓶店里的留香剂！',
+    desc: '无需暂停手头工作，直接顺手赚一笔零售外快！',
+    acceptLabel: '收款成交 (+¥30)',
+    declineLabel: '忙着呢改天',
+    acceptEffect: { instantMoney: 30, rep: 4, toast: '🛍️ 顺手卖出一瓶留香剂，轻松入账 +¥30！' },
   },
 ];

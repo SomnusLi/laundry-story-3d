@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { STAIN_TYPES, POTIONS, RESIDUE_POOL } from './data.js';
 import { getFabricTextureImage } from './modelLoader.js';
+import { createResidue3DModel } from './residueModels.js';
 
 /**
  * 3D 可洗物品（v0.5.0 接入真实开源 .glb 模型 + 真实 UV 采样随机污渍 + 随机残留物事件）
@@ -695,9 +696,17 @@ export class WashableItem {
         radiusNorm,
         treated: 0, // 药水分解进度 0~1
         rinsed: 0,  // 水枪冲净进度 0~1（必须先分解才能高效冲净）
+        hasHiddenTreasure: false,
+        treasureClaimed: false,
         subBlobs,
       });
       placedTypes.add(typeId);
+    }
+
+    // 泥下寻宝：随机挑选 1 块污渍底下暗藏一枚闪亮复古金币，冲净后弹出！
+    if (this.stains.length > 0) {
+      const idx = Math.floor(Math.random() * this.stains.length);
+      this.stains[idx].hasHiddenTreasure = true;
     }
 
     this.presentStainTypes = Array.from(placedTypes);
@@ -743,25 +752,27 @@ export class WashableItem {
   }
 
   /**
-   * 随机在真实模型表面生成 3 个残留物（必含 1 个带奇遇事件的特殊残留物 + 2 个普通/排雷残留物）
+   * 随机在真实模型表面生成 3 个精细 3D 实物残留物：
+   * 1 个盲盒暗袋 (blindbox) + 1 个拖拽拔出物 (drag) + 1 个来回刮除物 (scrub)
    */
   spawnRandomResidues() {
-    const specials = RESIDUE_POOL.filter((r) => r.isSpecial).sort(() => Math.random() - 0.5);
-    const normals = RESIDUE_POOL.filter((r) => !r.isSpecial).sort(() => Math.random() - 0.5);
-    const picked = [specials[0], normals[0], normals[1]];
+    const blindboxes = RESIDUE_POOL.filter((r) => r.interaction === 'blindbox').sort(() => Math.random() - 0.5);
+    const drags = RESIDUE_POOL.filter((r) => r.interaction === 'drag').sort(() => Math.random() - 0.5);
+    const scrubs = RESIDUE_POOL.filter((r) => r.interaction === 'scrub').sort(() => Math.random() - 0.5);
+    const picked = [blindboxes[0], drags[0], scrubs[0]].filter(Boolean);
 
     const chosenPositions = [];
     const pool = this.surfaceSamples;
 
     picked.forEach((resDef, idx) => {
       let chosenSample = {
-        pos: new THREE.Vector3((idx - 1) * 0.8, 0.5, idx % 2 === 0 ? -0.3 : 0.3),
+        pos: new THREE.Vector3((idx - 1) * 0.85, 0.45, idx % 2 === 0 ? -0.35 : 0.35),
         normal: new THREE.Vector3(0, 1, 0),
       };
       if (pool.length > 0) {
         for (let tries = 0; tries < 35; tries++) {
           const cand = pool[Math.floor(Math.random() * pool.length)];
-          const farEnough = chosenPositions.every((p) => p.distanceTo(cand.pos) > 0.65);
+          const farEnough = chosenPositions.every((p) => p.distanceTo(cand.pos) > 0.72);
           if (farEnough) {
             chosenSample = cand;
             break;
@@ -769,9 +780,8 @@ export class WashableItem {
           chosenSample = cand;
         }
       }
-      // 沿外表面法线向外抬高 0.16 米，彻底杜绝穿模埋进模型内部
       const normal = chosenSample.normal || new THREE.Vector3(0, 1, 0);
-      const finalPos = chosenSample.pos.clone().addScaledVector(normal, 0.16);
+      const finalPos = chosenSample.pos.clone().addScaledVector(normal, 0.08);
       chosenPositions.push(finalPos);
       this.addHazard([finalPos.x, finalPos.y, finalPos.z], resDef);
     });
@@ -781,40 +791,76 @@ export class WashableItem {
     const holder = new THREE.Group();
     holder.position.set(...pos);
 
-    const mesh = new THREE.Mesh(
-      new THREE.BoxGeometry(...residueDef.size),
-      new THREE.MeshStandardMaterial({
-        color: residueDef.color,
-        emissive: residueDef.isSpecial ? 0xf59e0b : 0xef4444,
-        emissiveIntensity: 0.55,
-        roughness: 0.4,
-      })
-    );
-    mesh.castShadow = true;
-    mesh.userData.isHazard = true;
-    mesh.userData.hazardGroup = holder;
-    mesh.userData.residueDef = residueDef;
+    // 盲盒先以鼓鼓的神秘袋呈现，其余直接呈现精细多部件 3D 实物模型（彻底告别方块）
+    const visualModelId = residueDef.interaction === 'blindbox' ? 'mystery_pouch' : residueDef.modelId;
+    const model3D = createResidue3DModel(visualModelId);
+    model3D.scale.setScalar(1.22);
+    model3D.rotation.y = Math.random() * Math.PI * 2;
+    holder.add(model3D);
 
+    // 透明碰撞热球，确保任何角度点击/拖拽/刮擦都无比顺滑
+    const hitSphere = new THREE.Mesh(
+      new THREE.SphereGeometry(0.28, 12, 10),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    hitSphere.position.y = 0.12;
+    holder.add(hitSphere);
+
+    // 交互类型色标光环（金色=盲盒翻找，青色=按住拖拽拔出，橙红=来回刮除）
+    const ringColor =
+      residueDef.interaction === 'blindbox'
+        ? 0xf59e0b
+        : residueDef.interaction === 'drag'
+        ? 0x0ea5e9
+        : 0xf43f5e;
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.18, 0.26, 20),
+      new THREE.RingGeometry(0.22, 0.29, 24),
       new THREE.MeshBasicMaterial({
-        color: residueDef.isSpecial ? 0xf59e0b : 0xf43f5e,
+        color: ringColor,
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.88,
+        opacity: 0.85,
       })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.12;
-    ring.userData.isHazard = true;
-    ring.userData.hazardGroup = holder;
-    ring.userData.residueDef = residueDef;
+    ring.position.y = 0.02;
+    holder.add(ring);
 
-    holder.add(mesh, ring);
+    holder.traverse((obj) => {
+      if (obj.isMesh) {
+        obj.userData.isHazard = true;
+        obj.userData.hazardGroup = holder;
+        obj.userData.residueDef = residueDef;
+      }
+    });
+
     holder.userData.ring = ring;
+    holder.userData.model3D = model3D;
+    holder.userData.residueDef = residueDef;
+    holder.userData.originPos = holder.position.clone();
+    holder.userData.scrubProgress = 0; // 刮除进度 0~1
+
     this.group.add(holder);
     this.hazards.push(holder);
     this.totalHazards++;
+  }
+
+  /**
+   * 漏墨签字笔拔太猛时，在衣服上甩出一小块墨水污渍
+   */
+  addInkSplashAt(u, v) {
+    const [cx, cy] = this.uvToCanvasXY(u, v);
+    const ctx = this.dirtCtx;
+    const r = 34;
+    const grad = ctx.createRadialGradient(cx, cy, 4, cx, cy, r);
+    grad.addColorStop(0, 'rgba(30, 58, 138, 0.92)');
+    grad.addColorStop(0.65, 'rgba(37, 99, 235, 0.55)');
+    grad.addColorStop(1, 'rgba(37, 99, 235, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fill();
+    this.updateComposite();
   }
 
   removeHazard(hazardGroup) {
@@ -936,6 +982,7 @@ export class WashableItem {
 
       const stain = this.getStainAtUV(u, v);
       let blockedByUntreated = false;
+      let treasureFoundPos = null;
       if (stain && stain.rinsed < 1) {
         if (stain.treated >= 0.55) {
           stain.rinsed = Math.min(1, stain.rinsed + 0.18 * forceMult);
@@ -943,6 +990,10 @@ export class WashableItem {
             stain.rinsed = 1;
             const [sx, sy] = this.uvToCanvasXY(stain.u, stain.v);
             this.eraseCircle(this.dirtCtx, sx, sy, stain.radiusNorm * S * 1.35, 1.0);
+            if (stain.hasHiddenTreasure && !stain.treasureClaimed) {
+              stain.treasureClaimed = true;
+              treasureFoundPos = stain.worldPos ? stain.worldPos.clone() : new THREE.Vector3(0, 0.35, 0);
+            }
           } else {
             this.eraseCircle(this.dirtCtx, cx, cy, effRadius * 1.05, 0.85);
           }
@@ -967,7 +1018,7 @@ export class WashableItem {
       this.setGridValue(this.wetGrid, u, gridV, brushRadiusPx / S, 1);
       this.material.roughness = 0.36;
       this.updateComposite();
-      return { blockedByUntreated, stain };
+      return { blockedByUntreated, stain, treasureFoundPos };
     }
 
     if (toolId === 'dryer') {
@@ -1120,9 +1171,17 @@ export class WashableItem {
 
   updateAnimation(time) {
     this.hazards.forEach((h, idx) => {
-      const s = 1 + Math.sin(time * 5 + idx) * 0.15;
+      const s = 1 + Math.sin(time * 5 + idx) * 0.14;
       if (h.userData.ring) {
         h.userData.ring.scale.set(s, s, 1);
+      }
+      if (h.userData.model3D) {
+        h.userData.model3D.traverse((c) => {
+          if (c.userData.spinBadge) {
+            c.rotation.y = time * 2.6;
+            c.position.y = 0.42 + Math.sin(time * 4) * 0.04;
+          }
+        });
       }
     });
   }

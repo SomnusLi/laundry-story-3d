@@ -10,8 +10,10 @@ import {
   POTIONS,
   RANDOM_EVENTS,
   WEATHERS,
+  MID_WASH_CALLS,
 } from './data.js';
 import { WashableItem } from './washableItems.js';
+import { createResidue3DModel, createLostAndFoundTray } from './residueModels.js';
 import { loadEmbeddedModel, parseCustomGLBBuffer, preloadAllModels } from './modelLoader.js';
 import { sound } from './audio.js';
 import { telemetry } from './telemetry.js';
@@ -86,6 +88,16 @@ class HandWashGame {
     this.lastWrongToastTime = 0;
     this.lastUntreatedToastTime = 0;
     this.lastRoughToastTime = 0;
+
+    // 残留物交互状态（拖拽拔出 + 3D 抛物线飞入托盘 + 中途来电）
+    this.activeDragHazard = null;
+    this.dragPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.3);
+    this.flyingItems = [];
+    this.trayItemsGroup = new THREE.Group();
+    this.trayPos = new THREE.Vector3(3.15, 0.12, -1.55);
+    this.midCallTriggered = false;
+    this.activeMidCall = null;
+    this.midCallTimeout = null;
 
     // 3D 粒子池 + 静态共享材质缓存
     this.particles = [];
@@ -182,6 +194,36 @@ class HandWashGame {
       bottle.castShadow = true;
       this.workbenchGroup.add(bottle);
     });
+
+    // 右上角实体木质「失物招领小托盘」
+    const tray = createLostAndFoundTray();
+    tray.position.set(this.trayPos.x, 0.04, this.trayPos.z);
+    this.workbenchGroup.add(tray);
+    this.workbenchGroup.add(this.trayItemsGroup);
+  }
+
+  /**
+   * 让掏出的 3D 实物失物划出优美抛物线飞进右上角木质失物托盘
+   */
+  launchItemToTray(modelId, startWorldPos) {
+    const mesh = createResidue3DModel(modelId);
+    mesh.position.copy(startWorldPos);
+    mesh.scale.setScalar(1.25);
+    this.workbenchGroup.add(mesh);
+
+    const slotIdx = this.trayItemsGroup.children.length;
+    const endPos = new THREE.Vector3(
+      this.trayPos.x - 0.3 + (slotIdx % 3) * 0.3,
+      this.trayPos.y + 0.04,
+      this.trayPos.z - 0.14 + Math.floor(slotIdx / 3) * 0.28
+    );
+
+    this.flyingItems.push({
+      mesh,
+      start: startWorldPos.clone(),
+      end: endPos,
+      t: 0,
+    });
   }
 
   /**
@@ -274,6 +316,13 @@ class HandWashGame {
     this.state.overtimeWearAccum = 0;
     this.state.warnedLowTime = false;
     this.state.warnedOvertime = false;
+    this.activeDragHazard = null;
+    this.midCallTriggered = false;
+    this.hideMidCallBanner();
+    // 新订单清空上一单的失物托盘
+    while (this.trayItemsGroup.children.length > 0) {
+      this.trayItemsGroup.remove(this.trayItemsGroup.children[0]);
+    }
     this.updateTimerUI();
     this.updateHUD();
 
@@ -382,9 +431,35 @@ class HandWashGame {
   updateBrushCursorAndAim() {
     const aimPill = document.getElementById('aim-pill');
     const toolId = this.state.selectedToolId;
-    if (this.state.orderFinished || !this.currentItem || toolId === 'glove') {
+    if (this.state.orderFinished || !this.currentItem) {
       this.brushCursor.visible = false;
       aimPill.style.display = 'none';
+      return;
+    }
+
+    // 检视手套悬停在残留物上时，提示专属手势（翻盲盒 / 拖拽拔出 / 来回刮除）
+    if (toolId === 'glove') {
+      this.brushCursor.visible = false;
+      this.raycaster.setFromCamera(this.pointer, this.camera);
+      const hHits = this.raycaster.intersectObjects(this.currentItem.hazards, true);
+      const hHit = hHits.find((h) => h.object.userData.isHazard);
+      if (hHit) {
+        const rd = hHit.object.userData.residueDef;
+        aimPill.style.display = 'block';
+        if (rd.interaction === 'blindbox') {
+          aimPill.textContent = '❓ 鼓鼓的神秘暗袋 · 点击翻开盲盒！';
+          aimPill.style.color = '#fde047';
+        } else if (rd.interaction === 'drag') {
+          aimPill.textContent = `✋ ${rd.label}`;
+          aimPill.style.color = '#7dd3fc';
+        } else {
+          const pct = Math.round((hHit.object.userData.hazardGroup.userData.scrubProgress || 0) * 100);
+          aimPill.textContent = `🧽 ${rd.label} (${pct}%)`;
+          aimPill.style.color = '#fca5a5';
+        }
+      } else {
+        aimPill.style.display = 'none';
+      }
       return;
     }
 
@@ -444,26 +519,56 @@ class HandWashGame {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     const toolId = this.state.selectedToolId;
 
-    // 1. 检视手套：随时清理发光残留物
+    // 1. 检视手套：支持 3 种差异化 3D 微交互（盲盒翻找 / 按住拖拽拔出 / 来回刮除剥离）
     if (toolId === 'glove') {
-      if (!isClick) return;
+      // A. 正在拖拽拔出物体
+      if (this.activeDragHazard) {
+        const hitPt = new THREE.Vector3();
+        if (this.raycaster.ray.intersectPlane(this.dragPlane, hitPt)) {
+          this.activeDragHazard.position.set(hitPt.x, this.activeDragHazard.userData.originPos.y + 0.14, hitPt.z);
+          const pullDist = this.activeDragHazard.position.distanceTo(this.activeDragHazard.userData.originPos);
+          if (pullDist >= 0.58) {
+            const hGroup = this.activeDragHazard;
+            const resDef = hGroup.userData.residueDef;
+            const releasePos = hGroup.position.clone();
+            this.activeDragHazard = null;
+            this.completeResidueRemoval(hGroup, resDef, releasePos, true);
+          }
+        }
+        return;
+      }
+
       const hazardHits = this.raycaster.intersectObjects(this.currentItem.hazards, true);
       const hazardHit = hazardHits.find((h) => h.object.userData.isHazard);
-      if (hazardHit) {
-        const resDef = hazardHit.object.userData.residueDef;
-        const ok = this.currentItem.removeHazard(hazardHit.object.userData.hazardGroup);
-        if (ok) {
-          sound.playPop(640);
-          this.spawnParticles(hazardHit.point, 0xfbbf24, 6);
-          if (resDef.event) {
-            this.openEventModal(resDef.event);
-          } else {
-            if (resDef.instantMoney) this.state.money += resDef.instantMoney;
-            if (resDef.instantRep) this.state.reputation += resDef.instantRep;
-            this.updateHUD();
-            this.showToast(resDef.instantToast || `🧤 已清理：${resDef.label}`);
-          }
-          this.updateQualityUI();
+      if (!hazardHit) return;
+
+      const hGroup = hazardHit.object.userData.hazardGroup;
+      const resDef = hazardHit.object.userData.residueDef;
+
+      if (resDef.interaction === 'blindbox') {
+        if (!isClick) return;
+        this.completeResidueRemoval(hGroup, resDef, hazardHit.point, false);
+      } else if (resDef.interaction === 'drag') {
+        if (isClick) {
+          this.activeDragHazard = hGroup;
+          sound.playPop(460);
+          this.showToast(
+            resDef.inkRisk
+              ? '🖊️ 按住慢慢往外拖出漏墨签字笔（拉太猛会甩出墨水哦！）'
+              : '✋ 按住往外拖动即可拔出！'
+          );
+        }
+      } else if (resDef.interaction === 'scrub') {
+        // 来回刮除剥离：随刮擦进度模型缩小并喷出碎屑粒子
+        hGroup.userData.scrubProgress = Math.min(1, (hGroup.userData.scrubProgress || 0) + 0.11);
+        const p = hGroup.userData.scrubProgress;
+        if (hGroup.userData.model3D) {
+          hGroup.userData.model3D.scale.setScalar(Math.max(0.3, 1.22 * (1 - p * 0.65)));
+        }
+        sound.playNoiseBurst('foam', 0.65);
+        this.spawnParticles(hazardHit.point, 0xfb923c, 2, 1.0);
+        if (p >= 1) {
+          this.completeResidueRemoval(hGroup, resDef, hazardHit.point, false);
         }
       }
       return;
@@ -563,7 +668,70 @@ class HandWashGame {
       }
     }
 
+    // 泥下寻宝彩蛋：高压水枪冲净暗藏金币的污渍，3D 金币弹飞进失物托盘！
+    if (res.treasureFoundPos) {
+      sound.playCash();
+      this.launchItemToTray('gold_coin', res.treasureFoundPos);
+      this.state.orderBonusEarned += 30;
+      this.state.reputation += 8;
+      this.updateHUD();
+      this.showToast('🪙 泥下寻宝！冲出一枚闪亮复古金币，已飞入失物托盘 (+¥30)！');
+    }
+
     this.updateQualityUI();
+  }
+
+  /**
+   * 完成单个残留物清理后的演出与奖励结算
+   */
+  completeResidueRemoval(hGroup, resDef, worldPos, wasDragged) {
+    const ok = this.currentItem.removeHazard(hGroup);
+    if (!ok) return;
+
+    sound.playPop(680);
+    this.spawnParticles(worldPos, 0xfbbf24, 6, 1.2);
+
+    // 漏墨签字笔如果拔太猛（手速过高），甩出一滴墨渍
+    if (wasDragged && resDef.inkRisk && this.smoothSpeed > 980) {
+      this.currentItem.addInkSplashAt(0.45 + Math.random() * 0.15, 0.45 + Math.random() * 0.15);
+      sound.playErrorBuzz();
+      this.showToast('💦 哎呀！拔漏墨签字笔太猛了，甩出一小滴蓝墨水！');
+    } else if (resDef.event) {
+      if (resDef.keepInTray) this.launchItemToTray(resDef.modelId, worldPos);
+      this.openEventModal(resDef.event);
+    } else {
+      if (resDef.keepInTray) this.launchItemToTray(resDef.modelId, worldPos);
+      if (resDef.instantMoney) this.state.money += resDef.instantMoney;
+      if (resDef.instantRep) this.state.reputation += resDef.instantRep;
+      this.updateHUD();
+      this.showToast(resDef.instantToast || `🧤 已清理：${resDef.label}`);
+    }
+    this.updateQualityUI();
+  }
+
+  /**
+   * 弹出洗护中途非阻塞顶部来电横幅
+   */
+  showMidWashCall() {
+    const call = MID_WASH_CALLS[Math.floor(Math.random() * MID_WASH_CALLS.length)];
+    this.activeMidCall = call;
+    sound.playStepDone();
+    document.getElementById('call-emoji').textContent = call.emoji;
+    document.getElementById('call-title').textContent = call.title;
+    document.getElementById('call-desc').textContent = call.desc;
+    document.getElementById('btn-call-accept').textContent = call.acceptLabel;
+    document.getElementById('btn-call-decline').textContent = call.declineLabel;
+    document.getElementById('call-banner').style.display = 'flex';
+
+    clearTimeout(this.midCallTimeout);
+    this.midCallTimeout = setTimeout(() => this.hideMidCallBanner(), 14000);
+  }
+
+  hideMidCallBanner() {
+    this.activeMidCall = null;
+    clearTimeout(this.midCallTimeout);
+    const el = document.getElementById('call-banner');
+    if (el) el.style.display = 'none';
   }
 
   /**
@@ -1118,6 +1286,11 @@ class HandWashGame {
     window.addEventListener('pointerup', () => {
       this.isLeftDown = false;
       this.isRightDown = false;
+      // 若拖拽未拉够距离松手，物体弹性归位
+      if (this.activeDragHazard) {
+        this.activeDragHazard.position.copy(this.activeDragHazard.userData.originPos);
+        this.activeDragHazard = null;
+      }
     });
 
     // 键盘快捷键：Q/W/E/R/T 自由切工具，1~4 快捷切药水
@@ -1188,6 +1361,25 @@ class HandWashGame {
     });
     document.getElementById('btn-trigger-event').addEventListener('click', () => {
       this.triggerRandomEvent();
+    });
+
+    // 中途来电横幅按钮
+    document.getElementById('btn-call-accept').addEventListener('click', () => {
+      if (!this.activeMidCall) return;
+      const eff = this.activeMidCall.acceptEffect || {};
+      if (eff.bonusMoney) this.state.orderBonusEarned += eff.bonusMoney;
+      if (eff.instantMoney) this.state.money += eff.instantMoney;
+      if (eff.rep) this.state.reputation += eff.rep;
+      if (eff.buff) this.addBuff(eff.buff);
+      sound.playCash();
+      this.showToast(eff.toast || '✅ 已回应顾客来电！');
+      this.updateHUD();
+      this.renderPanel();
+      this.hideMidCallBanner();
+    });
+    document.getElementById('btn-call-decline').addEventListener('click', () => {
+      sound.playPop(420);
+      this.hideMidCallBanner();
     });
 
     // 支持按钮选择或直接拖入本地 / AI 生成的 .glb 模型即时上台试洗
@@ -1400,6 +1592,16 @@ class HandWashGame {
       // 单件安全洗护倒计时（弹窗打开时自动暂停，超时后每 2 秒触发过度洗护磨损 -6% 完好度）
       if (!this.state.orderFinished && !this.isAnyModalOpen()) {
         this.state.orderTimeLeft = Math.max(0, this.state.orderTimeLeft - dt);
+
+        // 洗护进行到约 14 秒时，65% 概率滑出非阻塞顶部来电/推门突发事件
+        const elapsedOrder = this.state.orderTimeLimit - this.state.orderTimeLeft;
+        if (!this.midCallTriggered && elapsedOrder >= 14) {
+          this.midCallTriggered = true;
+          if (Math.random() < 0.65) {
+            this.showMidWashCall();
+          }
+        }
+
         if (this.state.orderTimeLeft <= 15 && !this.state.warnedLowTime) {
           this.state.warnedLowTime = true;
           this.showToast('⏱️ 洗护时间即将耗尽！洗太久会磨损面料，请抓紧收尾！');
@@ -1434,6 +1636,23 @@ class HandWashGame {
       }
       this.currentItem.flushTexture();
       this.currentItem.updateAnimation(elapsed);
+    }
+
+    // 更新 3D 抛物线飞入右上角失物招领托盘的实物动画
+    for (let i = this.flyingItems.length - 1; i >= 0; i--) {
+      const f = this.flyingItems[i];
+      f.t = Math.min(1, f.t + dt * 1.65);
+      f.mesh.position.lerpVectors(f.start, f.end, f.t);
+      f.mesh.position.y += Math.sin(f.t * Math.PI) * 1.35;
+      f.mesh.rotation.y += dt * 7.5;
+      if (f.t >= 1) {
+        this.workbenchGroup.remove(f.mesh);
+        f.mesh.position.copy(f.end);
+        f.mesh.rotation.set(0, Math.random() * Math.PI, 0);
+        f.mesh.scale.setScalar(1.0);
+        this.trayItemsGroup.add(f.mesh);
+        this.flyingItems.splice(i, 1);
+      }
     }
 
     for (let i = this.particles.length - 1; i >= 0; i--) {

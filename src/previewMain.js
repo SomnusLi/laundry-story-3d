@@ -4,6 +4,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { PREVIEW_MODELS } from './previewData.js';
 import { EMBEDDED_TEXTURES } from './embeddedTextures.js';
+import { createResidue3DModel, createLostAndFoundTray } from './residueModels.js';
 
 const container = document.getElementById('viewer-canvas');
 const scene = new THREE.Scene();
@@ -70,7 +71,21 @@ const AI_FLAT_MODELS = [
   { id: 'ai_carpet', cat: '✨ AI 写实贴图 · 3D 平铺', name: '复古波斯地毯（AI 手工毯）', source: 'AI PBR 民族风波斯绒毯', shapeType: 'carpet', texKey: 'carpet', sizeKB: 117 },
 ];
 
-const ALL_ITEMS = [...AI_FLAT_MODELS, ...PREVIEW_MODELS];
+// 10 款精细多部件 3D 实物残留物 / 失物 / 托盘模型
+const RESIDUE_3D_ITEMS = [
+  { id: 'res_pouch', cat: '🎁 3D 精细失物与残留物', name: '❓ 鼓鼓的神秘口袋盲袋', source: '多部件 3D 实物模型', residueModelId: 'mystery_pouch', sizeKB: 3 },
+  { id: 'res_usb', cat: '🎁 3D 精细失物与残留物', name: '💾 银黑金属 U 盘', source: '多部件 3D 实物模型', residueModelId: 'usb_drive', sizeKB: 3 },
+  { id: 'res_earbud', cat: '🎁 3D 精细失物与残留物', name: '🎧 入耳式无线蓝牙耳机', source: '多部件 3D 实物模型', residueModelId: 'earbud', sizeKB: 3 },
+  { id: 'res_ring', cat: '🎁 3D 精细失物与残留物', name: '💍 18K 黄金切割钻戒', source: '多部件 3D 实物模型', residueModelId: 'diamond_ring', sizeKB: 3 },
+  { id: 'res_cash', cat: '🎁 3D 精细失物与残留物', name: '💵 卷起的 ¥20 绿钞', source: '多部件 3D 实物模型', residueModelId: 'cash_bill', sizeKB: 3 },
+  { id: 'res_pen', cat: '🎁 3D 精细失物与残留物', name: '🖊️ 漏墨签字笔（带蓝墨滴）', source: '多部件 3D 实物模型', residueModelId: 'fountain_pen', sizeKB: 3 },
+  { id: 'res_cat', cat: '🎁 3D 精细失物与残留物', name: '🐾 毛茸茸橘猫毛球簇', source: '多部件 3D 实物模型', residueModelId: 'cat_hair', sizeKB: 3 },
+  { id: 'res_mud', cat: '🎁 3D 精细失物与残留物', name: '🪨 干结泥块与碎石', source: '多部件 3D 实物模型', residueModelId: 'mud_clump', sizeKB: 3 },
+  { id: 'res_tissue', cat: '🎁 3D 精细失物与残留物', name: '🧻 揉皱餐巾纸团', source: '多部件 3D 实物模型', residueModelId: 'tissue_pack', sizeKB: 3 },
+  { id: 'res_tray', cat: '🎁 3D 精细失物与残留物', name: '🪵 木质绒面失物招领托盘', source: '多部件 3D 实物模型', residueModelId: '__tray__', sizeKB: 3 },
+];
+
+const ALL_ITEMS = [...RESIDUE_3D_ITEMS, ...AI_FLAT_MODELS, ...PREVIEW_MODELS];
 
 let currentRoot = null;
 let originalMats = new Map();
@@ -250,6 +265,15 @@ function selectModel(item) {
   document.querySelectorAll('.model-btn').forEach((b) => {
     b.classList.toggle('active', b.dataset.id === item.id);
   });
+
+  if (item.residueModelId) {
+    const group =
+      item.residueModelId === '__tray__'
+        ? createLostAndFoundTray()
+        : createResidue3DModel(item.residueModelId);
+    mountModelToStage(group, item);
+    return;
+  }
 
   if (item.texKey) {
     const group = buildAIFlatPreviewGroup(item);
