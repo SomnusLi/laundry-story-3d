@@ -1,10 +1,12 @@
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { EMBEDDED_MODELS } from './embeddedModels.js';
+import { EMBEDDED_TEXTURES } from './embeddedTextures.js';
 
 const loader = new GLTFLoader();
 loader.setMeshoptDecoder(MeshoptDecoder);
 const modelCache = new Map();
+const textureImageCache = new Map();
 
 function base64ToArrayBuffer(base64) {
   const binary = atob(base64);
@@ -54,8 +56,28 @@ export function parseCustomGLBBuffer(arrayBuffer) {
 }
 
 /**
- * 预加载所有内联写实 3D 模型
+ * 获取已预加载的照片级 AI 写实布料贴图（HTMLImageElement）
+ */
+export function getFabricTextureImage(key) {
+  return textureImageCache.get(key) || null;
+}
+
+/**
+ * 预加载所有内联写实 3D 模型与 AI 照片级织物贴图
  */
 export async function preloadAllModels() {
-  await Promise.all(Object.keys(EMBEDDED_MODELS).map((k) => loadEmbeddedModel(k)));
+  const modelTasks = Object.keys(EMBEDDED_MODELS).map((k) => loadEmbeddedModel(k));
+  const texTasks = Object.entries(EMBEDDED_TEXTURES).map(
+    ([key, dataUri]) =>
+      new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          textureImageCache.set(key, img);
+          resolve();
+        };
+        img.onerror = () => resolve();
+        img.src = dataUri;
+      })
+  );
+  await Promise.all([...modelTasks, ...texTasks]);
 }

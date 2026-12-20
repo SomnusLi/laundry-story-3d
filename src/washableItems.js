@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { STAIN_TYPES, POTIONS, RESIDUE_POOL } from './data.js';
+import { getFabricTextureImage } from './modelLoader.js';
 
 /**
  * 3D 可洗物品（v0.5.0 接入真实开源 .glb 模型 + 真实 UV 采样随机污渍 + 随机残留物事件）
@@ -45,7 +46,11 @@ export class WashableItem {
     this.polishCtx = this.polishCanvas.getContext('2d');
     this.compCtx = this.compositeCanvas.getContext('2d');
 
-    this.bumpTexture = this.createFabricBumpTexture();
+    // 优先使用照片级 AI 织物贴图生成高精度 3D 凹凸纹理（立体织纹与毛线感拉满）
+    this.aiFabricImg = getFabricTextureImage(this.typeId);
+    this.bumpTexture = this.aiFabricImg
+      ? this.createAIBumpTexture(this.aiFabricImg)
+      : this.createFabricBumpTexture();
 
     this.gridRes = 16;
     this.validMask = new Uint8Array(this.gridRes * this.gridRes);
@@ -62,9 +67,9 @@ export class WashableItem {
     this.material = new THREE.MeshStandardMaterial({
       map: this.texture,
       bumpMap: this.bumpTexture,
-      bumpScale: this.typeId === 'carpet' ? 0.032 : 0.012,
-      roughness: 0.78,
-      metalness: 0.04,
+      bumpScale: this.typeId === 'carpet' || this.typeId === 'sweater' ? 0.042 : 0.024,
+      roughness: this.itemDef.tier === 'couture' ? 0.56 : 0.8,
+      metalness: this.itemDef.tier === 'couture' ? 0.08 : 0.03,
       side: THREE.DoubleSide,
     });
 
@@ -96,6 +101,16 @@ export class WashableItem {
     c.width = this.texSize;
     c.height = this.texSize;
     return c;
+  }
+
+  /**
+   * 直接用照片级 AI 织物贴图构建真实 3D 凹凸纹理，让光照打在毛线/牛仔斜纹/羽绒缝线上
+   */
+  createAIBumpTexture(img) {
+    const tex = new THREE.Texture(img);
+    tex.flipY = this.typeId === 'carpet' || !this.gltfScene;
+    tex.needsUpdate = true;
+    return tex;
   }
 
   createFabricBumpTexture() {
@@ -464,106 +479,101 @@ export class WashableItem {
     ctx.fillRect(0, 0, S, S);
   }
 
+  /**
+   * 将照片级 AI 写实布料贴图绘制到画布，并按当前材质色板进行柔和染色（保留全部真实织纹与布褶）
+   */
+  drawAIFabricBase(ctx, S, tintHex, tintAlpha = 0.55) {
+    if (!this.aiFabricImg) return false;
+    ctx.drawImage(this.aiFabricImg, 0, 0, S, S);
+    if (tintHex && tintAlpha > 0) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = tintAlpha;
+      ctx.fillStyle = tintHex;
+      ctx.fillRect(0, 0, S, S);
+      ctx.restore();
+    }
+    return true;
+  }
+
   drawBasePattern() {
     const ctx = this.baseCtx;
     const S = this.texSize;
     const pal = this.itemDef.palette || { bg: '#f8fafc', collar: '#e2e8f0', accent: '#0ea5e9', sub: '#f59e0b' };
 
     if (this.typeId === 'tshirt') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      ctx.strokeStyle = 'rgba(15,23,42,0.032)';
-      ctx.lineWidth = 1;
-      for (let i = 0; i < S; i += 5) {
-        ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(S, i); ctx.stroke();
+      if (!this.drawAIFabricBase(ctx, S, pal.bg, 0.45)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
       }
       ctx.strokeStyle = pal.collar;
-      ctx.lineWidth = 16;
+      ctx.lineWidth = 14;
+      ctx.globalAlpha = 0.75;
       ctx.beginPath();
       ctx.arc(S * 0.5, S * 0.04, S * 0.115, 0.12 * Math.PI, 0.88 * Math.PI);
       ctx.stroke();
+      ctx.globalAlpha = 1;
       ctx.fillStyle = '#334155';
       ctx.fillRect(S * 0.475, S * 0.135, S * 0.05, 10);
 
-      // 胸口精致印花
+      // 胸口精致复古印花（带柔和融合让布料纹理透出来）
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      ctx.globalAlpha = 0.85;
       ctx.fillStyle = pal.sub;
       ctx.beginPath(); ctx.arc(S * 0.5, S * 0.37, 44, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = pal.accent;
       ctx.fillRect(S * 0.35, S * 0.41, S * 0.3, 12);
       ctx.fillRect(S * 0.39, S * 0.45, S * 0.22, 8);
-      this.drawClothFoldShading(ctx, S);
+      ctx.restore();
     } else if (this.typeId === 'shirt') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      // 细条纹/衬衫织纹
-      ctx.strokeStyle = 'rgba(15,23,42,0.045)';
-      ctx.lineWidth = 2;
-      for (let x = 0; x < S; x += 14) {
-        ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, S); ctx.stroke();
+      if (!this.drawAIFabricBase(ctx, S, pal.bg, 0.42)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
       }
       // 门襟阴影与一排立体高光纽扣
-      ctx.fillStyle = pal.collar;
+      ctx.fillStyle = 'rgba(15,23,42,0.08)';
       ctx.fillRect(S * 0.48, S * 0.14, S * 0.04, S * 0.82);
       for (let y = S * 0.2; y < S * 0.88; y += 54) {
-        ctx.fillStyle = 'rgba(15,23,42,0.22)';
+        ctx.fillStyle = 'rgba(15,23,42,0.28)';
         ctx.beginPath(); ctx.arc(S * 0.504, y + 2, 6, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = pal.accent;
         ctx.beginPath(); ctx.arc(S * 0.5, y, 5.5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillStyle = 'rgba(255,255,255,0.65)';
+        ctx.fillStyle = 'rgba(255,255,255,0.72)';
         ctx.beginPath(); ctx.arc(S * 0.496, y - 1.5, 2, 0, Math.PI * 2); ctx.fill();
       }
-      // 左胸精致贴袋
       ctx.strokeStyle = pal.accent;
-      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.55;
+      ctx.lineWidth = 2.5;
       ctx.strokeRect(S * 0.57, S * 0.28, S * 0.1, S * 0.12);
-      this.drawClothFoldShading(ctx, S);
+      ctx.globalAlpha = 1;
     } else if (this.typeId === 'pants') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      // 斜纹丹宁/西裤布纹
-      ctx.strokeStyle = 'rgba(255,255,255,0.06)';
-      ctx.lineWidth = 2;
-      for (let i = -S; i < S * 2; i += 10) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
+      // 牛仔裤原汁原味保留 AI 写实复古水洗牛仔布，其他裤装柔和染色
+      const isDenim = this.itemDef.id === 'pants_denim';
+      if (!this.drawAIFabricBase(ctx, S, isDenim ? null : pal.bg, isDenim ? 0 : 0.72)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
       }
-      // 大腿自然磨白做旧猫须高光
-      const washL = ctx.createRadialGradient(S * 0.3, S * 0.45, 10, S * 0.3, S * 0.45, 95);
-      washL.addColorStop(0, 'rgba(255,255,255,0.16)');
-      washL.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = washL; ctx.fillRect(0, 0, S, S);
-      const washR = ctx.createRadialGradient(S * 0.7, S * 0.45, 10, S * 0.7, S * 0.45, 95);
-      washR.addColorStop(0, 'rgba(255,255,255,0.16)');
-      washR.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = washR; ctx.fillRect(0, 0, S, S);
-      // 腰头与皮带袢 + 车线
-      ctx.fillStyle = pal.collar;
-      ctx.fillRect(0, 0, S, S * 0.11);
+      // 腰头压线、门襟虚线与金属扣
+      ctx.fillStyle = 'rgba(15,23,42,0.22)';
+      ctx.fillRect(0, 0, S, S * 0.1);
       ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 3;
       ctx.setLineDash([7, 5]);
       ctx.beginPath();
-      ctx.moveTo(S * 0.5, S * 0.11);
-      ctx.lineTo(S * 0.5, S * 0.36);
+      ctx.moveTo(S * 0.5, S * 0.1);
+      ctx.lineTo(S * 0.5, S * 0.35);
       ctx.stroke();
       ctx.setLineDash([]);
-      // 金属扣
       ctx.fillStyle = pal.accent;
-      ctx.beginPath(); ctx.arc(S * 0.5, S * 0.06, 9, 0, Math.PI * 2); ctx.fill();
-      this.drawClothFoldShading(ctx, S);
+      ctx.beginPath(); ctx.arc(S * 0.5, S * 0.055, 9, 0, Math.PI * 2); ctx.fill();
     } else if (this.typeId === 'coat') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      // 羽绒服/外套立体充绒横向压格光影
-      for (let y = 0; y < S; y += 56) {
-        const g = ctx.createLinearGradient(0, y, 0, y + 56);
-        g.addColorStop(0, 'rgba(15,23,42,0.18)');
-        g.addColorStop(0.35, 'rgba(255,255,255,0.14)');
-        g.addColorStop(0.85, 'rgba(15,23,42,0.06)');
-        g.addColorStop(1, 'rgba(15,23,42,0.22)');
-        ctx.fillStyle = g;
-        ctx.fillRect(0, y, S, 56);
+      const tintAlpha = this.itemDef.id === 'coat_down' ? 0.35 : 0.78;
+      if (!this.drawAIFabricBase(ctx, S, pal.bg, tintAlpha)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
       }
-      // 中央金属拉链门襟
+      // 中央金属拉链与两侧斜插口袋
       ctx.fillStyle = pal.accent;
       ctx.fillRect(S * 0.492, S * 0.08, S * 0.016, S * 0.88);
       ctx.strokeStyle = pal.accent;
@@ -573,21 +583,14 @@ export class WashableItem {
       ctx.moveTo(S * 0.68, S * 0.58); ctx.lineTo(S * 0.63, S * 0.72);
       ctx.stroke();
     } else if (this.typeId === 'sweater') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      ctx.strokeStyle = pal.accent;
-      ctx.globalAlpha = 0.35;
-      ctx.lineWidth = 4;
-      for (let i = -S; i < S * 2; i += 44) {
-        ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i + S, S); ctx.stroke();
-        ctx.beginPath(); ctx.moveTo(i + S, 0); ctx.lineTo(i, S); ctx.stroke();
+      const tintAlpha = this.itemDef.id === 'sweater_cashmere' ? 0.25 : 0.68;
+      if (!this.drawAIFabricBase(ctx, S, pal.bg, tintAlpha)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
       }
-      ctx.globalAlpha = 1;
-      ctx.fillStyle = pal.collar;
-      ctx.fillRect(0, S * 0.88, S, S * 0.12);
-      this.drawClothFoldShading(ctx, S);
+      ctx.fillStyle = 'rgba(15,23,42,0.14)';
+      ctx.fillRect(0, S * 0.89, S, S * 0.11);
     } else if (this.typeId === 'accessory') {
-      // 玩偶与帽子柔和织物底色
       ctx.fillStyle = pal.bg;
       ctx.fillRect(0, 0, S, S);
       ctx.fillStyle = pal.accent;
@@ -626,30 +629,12 @@ export class WashableItem {
       }
       ctx.globalAlpha = 1;
     } else if (this.typeId === 'carpet') {
-      ctx.fillStyle = pal.bg;
-      ctx.fillRect(0, 0, S, S);
-      ctx.strokeStyle = pal.border1 || '#fbbf24';
-      ctx.lineWidth = 20;
-      ctx.strokeRect(24, 24, S - 48, S - 48);
-      ctx.strokeStyle = pal.border2 || '#1e3a8a';
-      ctx.lineWidth = 24;
-      ctx.strokeRect(58, 58, S - 116, S - 116);
-      ctx.strokeStyle = pal.center || '#fef3c7';
-      ctx.lineWidth = 5;
-      ctx.strokeRect(80, 80, S - 160, S - 160);
-
-      ctx.fillStyle = pal.border2 || '#1e3a8a';
-      ctx.beginPath();
-      ctx.moveTo(S / 2, 106); ctx.lineTo(S - 106, S / 2); ctx.lineTo(S / 2, S - 106); ctx.lineTo(106, S / 2);
-      ctx.closePath(); ctx.fill();
-
-      ctx.fillStyle = pal.border1 || '#f59e0b';
-      ctx.beginPath();
-      ctx.moveTo(S / 2, 162); ctx.lineTo(S - 162, S / 2); ctx.lineTo(S / 2, S - 162); ctx.lineTo(162, S / 2);
-      ctx.closePath(); ctx.fill();
-
-      ctx.fillStyle = pal.center || '#fef3c7';
-      ctx.beginPath(); ctx.arc(S / 2, S / 2, 38, 0, Math.PI * 2); ctx.fill();
+      // 照片级 AI 复古波斯地毯（经典波斯毯原色展示，其他款式叠柔和色调区分）
+      const isClassic = this.itemDef.id === 'carpet_persian';
+      if (!this.drawAIFabricBase(ctx, S, isClassic ? null : pal.bg, isClassic ? 0 : 0.48)) {
+        ctx.fillStyle = pal.bg;
+        ctx.fillRect(0, 0, S, S);
+      }
     }
   }
 

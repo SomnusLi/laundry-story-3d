@@ -14,7 +14,7 @@ const PROVIDER_CONFIG = {
   },
 };
 
-const GAME_VERSION = '0.9.5';
+const GAME_VERSION = '0.9.6';
 const MAX_LOG_ENTRIES = 180;
 const REPORT_COOLDOWN_MS = 10 * 60 * 1000; // 全局限制：每 10 分钟最多自动上报 1 次
 const ATTACH_THRESHOLD_CHARS = 4500;
