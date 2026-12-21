@@ -88,6 +88,7 @@ class HandWashGame {
     this.lastWrongToastTime = 0;
     this.lastUntreatedToastTime = 0;
     this.lastRoughToastTime = 0;
+    this.queuedEvents = []; // 特殊事件排队队列，防止多个事件弹窗重叠覆盖
 
     // 残留物交互状态（拖拽拔出 + 3D 抛物线飞入托盘 + 中途来电）
     this.activeDragHazard = null;
@@ -710,9 +711,10 @@ class HandWashGame {
   }
 
   /**
-   * 弹出洗护中途非阻塞顶部来电横幅
+   * 弹出洗护中途非阻塞顶部来电横幅（若已有大弹窗打开则跳过，避免重叠）
    */
   showMidWashCall() {
+    if (this.isAnyModalOpen()) return;
     const call = MID_WASH_CALLS[Math.floor(Math.random() * MID_WASH_CALLS.length)];
     this.activeMidCall = call;
     sound.playStepDone();
@@ -722,6 +724,7 @@ class HandWashGame {
     document.getElementById('btn-call-accept').textContent = call.acceptLabel;
     document.getElementById('btn-call-decline').textContent = call.declineLabel;
     document.getElementById('call-banner').style.display = 'flex';
+    document.getElementById('toast-container').classList.add('below-call');
 
     clearTimeout(this.midCallTimeout);
     this.midCallTimeout = setTimeout(() => this.hideMidCallBanner(), 14000);
@@ -732,6 +735,22 @@ class HandWashGame {
     clearTimeout(this.midCallTimeout);
     const el = document.getElementById('call-banner');
     if (el) el.style.display = 'none';
+    const toastEl = document.getElementById('toast-container');
+    if (toastEl) toastEl.classList.remove('below-call');
+  }
+
+  /**
+   * 统一关闭非核心弹窗与来电横幅，确保同一时刻最多只显示一个弹窗，彻底杜绝重叠
+   */
+  closeOverlayModals(exceptId = null) {
+    this.hideMidCallBanner();
+    const closable = ['catalog-modal', 'settings-modal'];
+    closable.forEach((id) => {
+      if (id !== exceptId) {
+        const el = document.getElementById(id);
+        if (el) el.style.display = 'none';
+      }
+    });
   }
 
   /**
@@ -820,6 +839,7 @@ class HandWashGame {
     document.getElementById('res-total').textContent = `-¥${penalty} (赔款)`;
     document.getElementById('btn-next-order').textContent =
       this.state.dayOrderDone >= this.state.dayOrderQuota ? '🌙 结束今日营业查看日报' : '接取下一单 ✨';
+    this.closeOverlayModals();
     document.getElementById('result-modal').style.display = 'flex';
   }
 
@@ -901,6 +921,7 @@ class HandWashGame {
     document.getElementById('res-total').textContent = `+¥${total}`;
     document.getElementById('btn-next-order').textContent =
       this.state.dayOrderDone >= this.state.dayOrderQuota ? '🌙 结束今日营业查看日报' : '接取下一单 ✨';
+    this.closeOverlayModals();
     document.getElementById('result-modal').style.display = 'flex';
   }
 
@@ -979,6 +1000,7 @@ class HandWashGame {
     const nw = this.state.nextWeather;
     document.getElementById('day-next-weather').textContent = `${nw.emoji} ${nw.name} · ${nw.desc}`;
     document.getElementById('btn-start-next-day').textContent = `☀️ 开启第 ${this.state.day + 1} 天营业`;
+    this.closeOverlayModals();
     document.getElementById('day-summary-modal').style.display = 'flex';
     sound.playStepDone();
   }
@@ -1120,6 +1142,7 @@ class HandWashGame {
       `;
       grid.appendChild(div);
     });
+    this.closeOverlayModals('catalog-modal');
     document.getElementById('catalog-modal').style.display = 'flex';
   }
 
@@ -1189,6 +1212,13 @@ class HandWashGame {
   }
 
   openEventModal(ev) {
+    // 若当前已有其他核心弹窗打开，先排入队列，关闭后再依次弹出，绝不重叠
+    const eventModal = document.getElementById('event-modal');
+    if (this.isAnyModalOpen()) {
+      this.queuedEvents.push(ev);
+      return;
+    }
+    this.closeOverlayModals();
     sound.playStepDone();
     document.getElementById('event-tag').textContent = ev.tag;
     document.getElementById('event-emoji').textContent = ev.emoji;
@@ -1210,7 +1240,14 @@ class HandWashGame {
       choicesEl.appendChild(btn);
     });
 
-    document.getElementById('event-modal').style.display = 'flex';
+    eventModal.style.display = 'flex';
+  }
+
+  flushQueuedEvent() {
+    if (this.queuedEvents.length > 0 && !this.isAnyModalOpen()) {
+      const nextEv = this.queuedEvents.shift();
+      setTimeout(() => this.openEventModal(nextEv), 180);
+    }
   }
 
   resolveEventChoice(choice) {
@@ -1242,6 +1279,7 @@ class HandWashGame {
     document.getElementById('event-modal').style.display = 'none';
     this.updateHUD();
     this.renderPanel();
+    this.flushQueuedEvent();
   }
 
   bindEvents() {
@@ -1360,6 +1398,7 @@ class HandWashGame {
       this.startNextDay();
     });
     document.getElementById('btn-trigger-event').addEventListener('click', () => {
+      if (this.isAnyModalOpen()) return;
       this.triggerRandomEvent();
     });
 
@@ -1384,6 +1423,7 @@ class HandWashGame {
     document.getElementById('btn-catalog').addEventListener('click', () => this.openCatalog());
     document.getElementById('btn-close-catalog').addEventListener('click', () => {
       document.getElementById('catalog-modal').style.display = 'none';
+      this.flushQueuedEvent();
     });
 
     // 设置弹窗（音效开关 & EmailJS 报错上报）
@@ -1397,10 +1437,12 @@ class HandWashGame {
 
     const closeSettings = () => {
       settingsModal.style.display = 'none';
+      this.flushQueuedEvent();
     };
 
     document.getElementById('btn-settings').addEventListener('click', () => {
       statusBox.style.display = 'none';
+      this.closeOverlayModals('settings-modal');
       settingsModal.style.display = 'flex';
     });
     document.getElementById('btn-close-settings').addEventListener('click', closeSettings);
