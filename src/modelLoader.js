@@ -42,20 +42,6 @@ export function loadEmbeddedModel(key) {
 }
 
 /**
- * 解析用户本地导入/拖拽的自定义 .glb 文件（用于直接测试 AI 3D 工具生成的模型）
- */
-export function parseCustomGLBBuffer(arrayBuffer) {
-  return new Promise((resolve, reject) => {
-    loader.parse(
-      arrayBuffer,
-      '',
-      (gltf) => resolve(gltf.scene),
-      (err) => reject(err)
-    );
-  });
-}
-
-/**
  * 获取已预加载的照片级 AI 写实布料贴图（HTMLImageElement）
  */
 export function getFabricTextureImage(key) {
