@@ -50,12 +50,14 @@ class HandWashGame {
       dayRuined: 0,
       currentWeather: WEATHERS[0],
       nextWeather: WEATHERS[2],
-      // 单件安全洗护倒计时
-      orderTimeLimit: 55,
-      orderTimeLeft: 55,
-      overtimeWearAccum: 0,
+      // 订单已洗时长与特殊事件限时挑战（普通单无时间限制）
+      orderElapsedSec: 0,
+      rushActive: false,
+      rushLimit: 0,
+      rushLeft: 0,
+      rushReward: 0,
+      rushTitle: '',
       warnedLowTime: false,
-      warnedOvertime: false,
     };
 
     // Three.js 渲染初始化
@@ -311,12 +313,22 @@ class HandWashGame {
     this.state.orderFinished = false;
     this.state.perfectNotified = false;
 
-    // 初始化单件安全洗护倒计时
-    this.state.orderTimeLimit = this.currentItemDef.timeLimit || 60;
-    this.state.orderTimeLeft = this.state.orderTimeLimit;
-    this.state.overtimeWearAccum = 0;
+    // 普通单默认无时间限制；若携带有限时加急 Buff（如暴雨急单），自动激活本单限时倒计时
+    this.state.orderElapsedSec = 0;
+    this.state.rushActive = false;
+    this.state.rushLimit = 0;
+    this.state.rushLeft = 0;
+    this.state.rushReward = 0;
+    this.state.rushTitle = '';
     this.state.warnedLowTime = false;
-    this.state.warnedOvertime = false;
+
+    const rushBuff = this.state.activeBuffs.find((b) => b.rushSeconds > 0);
+    if (rushBuff) {
+      this.activateRushChallenge(rushBuff.rushSeconds, rushBuff.rushReward || 60, rushBuff.name);
+    } else {
+      this.updateTimerUI();
+    }
+
     this.activeDragHazard = null;
     this.midCallTriggered = false;
     this.hideMidCallBanner();
@@ -324,7 +336,6 @@ class HandWashGame {
     while (this.trayItemsGroup.children.length > 0) {
       this.trayItemsGroup.remove(this.trayItemsGroup.children[0]);
     }
-    this.updateTimerUI();
     this.updateHUD();
 
     const shape = this.currentItemDef.shapeType;
@@ -870,9 +881,17 @@ class HandWashGame {
         : 'B';
     if (grade === 'S') this.state.daySCount++;
 
-    // 安全期内利落洗完（剩余 >= 35%）额外拿 +15% 极速手艺小费
-    const isFastFinish = this.state.orderTimeLeft / this.state.orderTimeLimit >= 0.35;
-    const tipRate = (grade === 'S' ? 0.38 : grade === 'A' ? 0.18 : 0.05) + (isFastFinish ? 0.15 : 0);
+    // 若本单处于特殊限时加急挑战且在规定时间内交付，发放限时赏金！
+    let rushWinMoney = 0;
+    let rushNote = '';
+    if (this.state.rushActive && this.state.rushLeft > 0) {
+      rushWinMoney = this.state.rushReward;
+      rushNote = `⚡ 限时加急大成功（剩余 ${Math.ceil(this.state.rushLeft)}s）！额外赢得 +¥${rushWinMoney} 赏金！`;
+      this.state.rushActive = false;
+      this.updateTimerUI();
+    }
+
+    const tipRate = grade === 'S' ? 0.38 : grade === 'A' ? 0.18 : 0.05;
 
     const soapMult = 1 + this.state.toolLevels.premium_soap * 0.3;
     const weatherMult = this.state.currentWeather.rewardMult || 1.0;
@@ -886,12 +905,12 @@ class HandWashGame {
         Math.max(0.65, qualityScore / 100)
     );
     const tip = Math.round(base * tipRate * buffStats.tipMult);
-    const bonus = this.state.orderBonusEarned + buffStats.extraMoney;
+    const bonus = this.state.orderBonusEarned + buffStats.extraMoney + rushWinMoney;
     const total = base + tip + bonus;
 
     this.state.money += total;
     this.state.dayGross += total;
-    this.state.reputation += (grade === 'S' ? 8 : grade === 'A' ? 4 : 2) + buffStats.extraRep;
+    this.state.reputation += (grade === 'S' ? 8 : grade === 'A' ? 4 : 2) + buffStats.extraRep + (rushWinMoney > 0 ? 10 : 0);
 
     sound.playCash();
     this.updateHUD();
@@ -903,8 +922,9 @@ class HandWashGame {
     gradeEl.className = 'result-grade';
     document.getElementById('res-title').textContent = `${this.currentItemDef.name} · 已打包交付！`;
     document.getElementById('res-subtitle').textContent =
+      rushNote ||
       buffStats.extraNote ||
-      `净度 ${q.cleanPct}% · 干燥 ${q.dryPct}% · 完好度 ${integrity}%${isFastFinish ? ' · ⚡极速手艺 +15%小费！' : ''}`;
+      `净度 ${q.cleanPct}% · 干燥 ${q.dryPct}% · 完好度 ${integrity}%`;
     document.getElementById('res-base').textContent = `+¥${base}`;
     document.getElementById('res-tip').textContent = `+¥${tip}`;
     const bonusRow = document.getElementById('res-bonus-row');
@@ -948,28 +968,42 @@ class HandWashGame {
     document.getElementById('weather-display').textContent = this.state.currentWeather.name;
   }
 
+  /**
+   * 激活当前订单的特殊限时加急交付挑战
+   */
+  activateRushChallenge(seconds, reward, title = '⚡ 限时加急交付') {
+    this.state.rushActive = true;
+    this.state.rushLimit = seconds;
+    this.state.rushLeft = seconds;
+    this.state.rushReward = reward;
+    this.state.rushTitle = title;
+    this.state.warnedLowTime = false;
+    this.updateTimerUI();
+  }
+
   updateTimerUI() {
-    const left = Math.max(0, this.state.orderTimeLeft);
-    const ratio = Math.max(0, Math.min(1, left / Math.max(1, this.state.orderTimeLimit)));
+    const wrap = document.getElementById('timer-wrap');
+    if (!this.state.rushActive) {
+      wrap.style.display = 'none';
+      return;
+    }
+    wrap.style.display = 'block';
+    const left = Math.max(0, this.state.rushLeft);
+    const ratio = Math.max(0, Math.min(1, left / Math.max(1, this.state.rushLimit)));
     const labelEl = document.getElementById('timer-label');
     const dispEl = document.getElementById('timer-display');
     const fillEl = document.getElementById('timer-fill');
 
-    if (left <= 0) {
-      labelEl.textContent = '⚠️ 过度洗护磨损中！';
-      dispEl.textContent = '已超时';
-      fillEl.style.width = '100%';
+    if (left <= 12) {
+      labelEl.textContent = `🔥 限时加急 (+¥${this.state.rushReward}) 快超时了！`;
+      dispEl.textContent = `${Math.ceil(left)}s`;
+      fillEl.style.width = `${ratio * 100}%`;
       fillEl.className = 'progress-fill timer-fill overtime';
-    } else if (left <= 15) {
-      labelEl.textContent = '⏱️ 即将超时（请尽快交付）';
+    } else {
+      labelEl.textContent = `⚡ 限时加急 (+¥${this.state.rushReward})`;
       dispEl.textContent = `${Math.ceil(left)}s`;
       fillEl.style.width = `${ratio * 100}%`;
       fillEl.className = 'progress-fill timer-fill warn';
-    } else {
-      labelEl.textContent = '⏱️ 安全洗护时长';
-      dispEl.textContent = `${Math.ceil(left)}s`;
-      fillEl.style.width = `${ratio * 100}%`;
-      fillEl.className = 'progress-fill timer-fill';
     }
   }
 
@@ -1410,6 +1444,9 @@ class HandWashGame {
       if (eff.instantMoney) this.state.money += eff.instantMoney;
       if (eff.rep) this.state.reputation += eff.rep;
       if (eff.buff) this.addBuff(eff.buff);
+      if (eff.rushSeconds) {
+        this.activateRushChallenge(eff.rushSeconds, eff.rushReward || 60, eff.rushTitle || '⚡ 限时加急');
+      }
       sound.playCash();
       this.showToast(eff.toast || '✅ 已回应顾客来电！');
       this.updateHUD();
@@ -1550,40 +1587,30 @@ class HandWashGame {
     if (this.currentItem) {
       // 单件安全洗护倒计时（弹窗打开时自动暂停，超时后每 2 秒触发过度洗护磨损 -6% 完好度）
       if (!this.state.orderFinished && !this.isAnyModalOpen()) {
-        this.state.orderTimeLeft = Math.max(0, this.state.orderTimeLeft - dt);
+        this.state.orderElapsedSec += dt;
 
         // 洗护进行到约 14 秒时，65% 概率滑出非阻塞顶部来电/推门突发事件
-        const elapsedOrder = this.state.orderTimeLimit - this.state.orderTimeLeft;
-        if (!this.midCallTriggered && elapsedOrder >= 14) {
+        if (!this.midCallTriggered && this.state.orderElapsedSec >= 14) {
           this.midCallTriggered = true;
           if (Math.random() < 0.65) {
             this.showMidWashCall();
           }
         }
 
-        if (this.state.orderTimeLeft <= 15 && !this.state.warnedLowTime) {
-          this.state.warnedLowTime = true;
-          this.showToast('⏱️ 洗护时间即将耗尽！洗太久会磨损面料，请抓紧收尾！');
-        }
-        if (this.state.orderTimeLeft <= 0) {
-          if (!this.state.warnedOvertime) {
-            this.state.warnedOvertime = true;
-            this.showToast('⚠️ 已超出安全洗护时长！面料正在持续磨损，请立刻打包交付！');
+        // 仅在接下特殊限时加急事件时运行倒计时（普通单完全不限时）
+        if (this.state.rushActive) {
+          this.state.rushLeft = Math.max(0, this.state.rushLeft - dt);
+          if (this.state.rushLeft <= 12 && !this.state.warnedLowTime) {
+            this.state.warnedLowTime = true;
+            this.showToast('🔥 限时加急只剩 12 秒！抓紧点击顶部【📦 打包交付】！');
           }
-          this.state.overtimeWearAccum += dt;
-          if (this.state.overtimeWearAccum >= 2.0) {
-            this.state.overtimeWearAccum = 0;
-            const wearDmg = Math.max(4, Math.round(6 * (this.currentItemDef.fragility || 1.0)));
-            this.currentItem.integrity = Math.max(0, this.currentItem.integrity - wearDmg);
-            this.updateIntegrityUI(this.currentItem.integrity);
-            this.triggerDamageFlash();
+          if (this.state.rushLeft <= 0) {
+            this.state.rushActive = false;
             sound.playErrorBuzz();
-            if (this.currentItem.integrity <= 0) {
-              this.failOrderRuined('overtime');
-            }
+            this.showToast('⏱️ 限时加急已超时，错失加急红包（仍可继续安心洗完正常交付）');
           }
+          this.updateTimerUI();
         }
-        this.updateTimerUI();
       }
 
       if (this.pointerDirty || this.isLeftDown) {

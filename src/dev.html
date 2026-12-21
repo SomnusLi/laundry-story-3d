@@ -19,7 +19,7 @@
     <!-- 顶部 HUD 栏 -->
     <header class="top-hud">
       <div class="brand-stats">
-        <div class="logo-badge">🧼 洗衣物语 <span>3D v1.1.2</span></div>
+        <div class="logo-badge">🧼 洗衣物语 <span>3D v1.2</span></div>
         <div class="stat-pill day-pill">
           <span class="stat-icon" id="weather-icon">☀️</span>
           <div>
@@ -109,11 +109,11 @@
         <div class="stain-tags" id="stain-tags"></div>
       </div>
 
-      <!-- 单件安全洗护倒计时（超时会持续磨损面料） -->
-      <div class="progress-wrap">
+      <!-- 特殊限时加急倒计时（平时隐藏，仅接下限时特殊事件时显示） -->
+      <div class="progress-wrap" id="timer-wrap" style="display:none;">
         <div class="progress-label">
-          <span id="timer-label">⏱️ 安全洗护时长</span>
-          <span id="timer-display">55s</span>
+          <span id="timer-label">⚡ 限时加急交付</span>
+          <span id="timer-display">45s</span>
         </div>
         <div class="progress-track">
           <div class="progress-fill timer-fill" id="timer-fill" style="width: 100%"></div>

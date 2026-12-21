@@ -903,9 +903,12 @@ export const RANDOM_EVENTS = [
     desc: '外面下起倾盆大雨，几位淋湿泥泞的上班族冲进店里，希望你能加急把衣服洗干净！',
     choices: [
       {
-        label: '接下加急雨天单',
-        hint: '下一单报酬 +60%，口碑 +5',
-        effect: { buff: { id: 'rain_rush', name: '🌧️ 暴雨加急 (+60%报酬)', charges: 1, rewardMult: 1.6 }, rep: 5 },
+        label: '接下 45 秒暴雨限时加急单！',
+        hint: '下一单开启 45 秒限时交付，按时完成额外赏金 +¥70 与口碑 +10',
+        effect: {
+          buff: { id: 'rain_rush', name: '🌧️ 暴雨限时急单 (45s +¥70)', charges: 1, rushSeconds: 45, rushReward: 70 },
+          rep: 5,
+        },
       },
       {
         label: '免费提供热毛巾与雨伞 (-¥15)',
@@ -1181,11 +1184,17 @@ export const MID_WASH_CALLS = [
   {
     id: 'call_rush',
     emoji: '📞',
-    title: '顾客紧急来电：能加急赶在宴会前吗？',
-    desc: '本单若顺利交付，额外追加 +¥45 加急红包！',
-    acceptLabel: '接下加急 (+¥45)',
+    title: '顾客紧急来电：40 秒内能洗完赶宴会吗？',
+    desc: '开启 40 秒限时交付挑战，规定时间内打包交付立奖 +¥60 加急红包！',
+    acceptLabel: '接下 40s 加急 (+¥60)',
     declineLabel: '稳妥慢洗',
-    acceptEffect: { bonusMoney: 45, rep: 6, toast: '⚡ 已接下顾客加急！本单交付将追加 +¥45 红包！' },
+    acceptEffect: {
+      rushSeconds: 40,
+      rushReward: 60,
+      rushTitle: '📞 宴会限时加急',
+      rep: 6,
+      toast: '⚡ 已接下 40 秒限时加急！请在规定时间内打包交付！',
+    },
   },
   {
     id: 'call_perfection',
